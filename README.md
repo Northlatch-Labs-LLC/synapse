@@ -11,7 +11,7 @@
 
 <p align="center">
   Maintained by <strong>Northlatch Labs LLC</strong> ·
-  Live instance: <a href="https://synapse.xlaunch.work">https://synapse.xlaunch.work</a>
+  <a href="https://northlatch.tech">https://northlatch.tech</a>
 </p>
 
 <p align="center">
@@ -210,9 +210,9 @@ email + password always available.
 
 If your local Docker setup requires elevated privileges, run the `docker compose` command with `sudo`.
 
-Before using actor or chat flows with real models, configure at least one platform model group: copy `packages/api/config/model-groups.yaml.example` to `packages/api/config/model-groups.yaml`, fill in the referenced `${ENV}` variables in `.env`. On the Northlatch managed
-instance this is preconfigured against the Northlatch Gateway
-(`https://gateway.xlaunch.work/v1`, model `auto` — the gateway routes each
+Before using actor or chat flows with real models, configure at least one platform model group: copy `packages/api/config/model-groups.yaml.example` to `packages/api/config/model-groups.yaml`, fill in the referenced `${ENV}` variables in `.env`. On Northlatch managed
+deployments this is preconfigured against the Northlatch AI Gateway
+(`https://gateway.example.internal/v1`, model `auto` — the gateway routes each
 request to an available inference model on its own), then apply it with `npm run db:rebuild` (which imports it automatically) or `npm run db:seed:model-groups`.
 
 ### Optional: reset and seed a demo environment
