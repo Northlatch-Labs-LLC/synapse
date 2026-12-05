@@ -133,6 +133,33 @@ services:
       - traefik.http.middlewares.synapse-api-redirect.redirectscheme.scheme=https
       - traefik.http.middlewares.synapse-api-redirect.redirectscheme.permanent=true
       - traefik.http.services.synapse-api.loadbalancer.server.port=3001
+      # Finding #68 (rate limiters keyed on one shared proxy IP): the api's
+      # rate limiter keys on CF-Connecting-IP (set by Cloudflare at the edge),
+      # so Traefik MUST pass that header through to the api and MUST NOT let
+      # clients set it on direct (non-Cloudflare) hits. Traefik forwards client
+      # request headers verbatim by default; the two hard requirements live in
+      # the STATIC (host-level xlaunch-proxy) config, which is out of this
+      # repo — on the entrypoint that terminates Cloudflare traffic:
+      #
+      #   entryPoints:
+      #     https:
+      #       address: ":443"
+      #       forwardedHeaders:
+      #         trustedIPs: ["<Cloudflare IP ranges>"]   # only CF may set X-Forwarded-*
+      #
+      # and (docker-provider equivalent for THIS router, if preferred over the
+      # static entrypoint block) bind a serversTransport that declares which
+      # peers' forwarded headers are honored:
+      #
+      #   - traefik.http.services.synapse-api.loadbalancer.serversTransport=synapse-api-forwarded
+      #   - traefik.http.serversTransports.synapse-api-forwarded.forwardedHeaders.trustedIPs=<cloudflare ranges,comma-separated>
+      #
+      # A middleware that strips/overwrites incoming CF-Connecting-IP for
+      # non-Cloudflare peers (or restricting 3001 reachability to the Traefik
+      # network only, which this compose already does) closes the spoofing
+      # path. On the api side, set TRUST_PROXY_ADDRESSES=/data/synapse/.env to
+      # the Traefik container/host CIDR so req.ip and Better Auth's IP logging
+      # resolve through Traefik's X-Forwarded-For.
     volumes:
       - api_storage:/app/storage
       - ./packages/api/config:/app/packages/api/config:ro

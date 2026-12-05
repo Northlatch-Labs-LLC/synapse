@@ -8,6 +8,7 @@ import "../infrastructure/runtime-tuning-bootstrap.js"
 import { z } from "zod"
 
 import { createLogger } from "../infrastructure/logger/index.js"
+import { parseTrustProxyAddresses } from "../infrastructure/http/client-ip.js"
 import {
   SANDBOX_ADAPTER_KEYS,
   isRegisteredSandboxAdapterKey,
@@ -59,6 +60,11 @@ function optionalPositiveInt() {
 const envObjectSchema = z.object({
   PORT: withDefault(port, "3001"),
   HOST: withDefault(z.string().min(1), "0.0.0.0"),
+  // Comma/newline-separated addresses/CIDRs of the reverse-proxy peers whose
+  // X-Forwarded-For may be trusted (Fastify `trustProxy`). Unset => false: the
+  // socket peer is req.ip and forwarding headers are ignored. The GridFrames
+  // deploy sets this to the Traefik/host range; see infrastructure/gridframes.
+  TRUST_PROXY_ADDRESSES: withDefault(z.string(), ""),
   // Not an enum: deployments use values beyond development/production/test
   // (e.g. "staging"), and rejecting those would block startup. Consumers that
   // care about a specific mode compare the string themselves.
@@ -770,6 +776,11 @@ export const config = {
   port: env.PORT,
   host: env.HOST,
   nodeEnv: env.NODE_ENV,
+  http: {
+    // Fastify `trustProxy` — the parsed TRUST_PROXY_ADDRESSES list (false when
+    // unset). See infrastructure/http/client-ip.ts for the topology notes.
+    trustProxy: parseTrustProxyAddresses(env.TRUST_PROXY_ADDRESSES),
+  },
   app: {
     baseUrl:
       env.APP_BASE_URL ||

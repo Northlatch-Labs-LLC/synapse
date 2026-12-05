@@ -553,6 +553,45 @@ bwrap does not help a bare-metal process.
 the shell first) — it must be unset or `http://api:3001`, never a loopback/public
 domain, or the docker sandbox container will dial the wrong address.
 
+## 8c. Client IP behind Cloudflare + Traefik (GridFrames deploy)
+
+The managed (`infrastructure/gridframes`) topology is
+**Cloudflare → Traefik (host-level xlaunch proxy) → api**, with **no nginx** in
+the request path. Two app behaviors depend on knowing the real client IP, and
+both are driven by headers:
+
+- Per-route rate limits (`@fastify/rate-limit`) key on
+  `CF-Connecting-IP` → `X-Real-IP` → socket IP, in that order
+  (`packages/api/src/infrastructure/http/client-ip.ts`).
+- Better Auth logs/derives request IPs from `X-Forwarded-For` when
+  `TRUST_PROXY_ADDRESSES` is set.
+
+Traefik forwards client request headers verbatim by default, so
+`CF-Connecting-IP` reaches the api unchanged; the operator-side requirements
+are:
+
+1. **Never let direct (non-Cloudflare) callers set `CF-Connecting-IP`.**
+   Configure the Traefik entrypoint that terminates Cloudflare traffic with
+   `forwardedHeaders.trustedIPs` limited to Cloudflare's published IP ranges,
+   and/or keep the api container reachable only from the Traefik network (the
+   compose file already publishes no host ports). A commented
+   `serversTransport`/entrypoint snippet lives in
+   `infrastructure/gridframes/docker-compose.gridframes.yml` next to the
+   `synapse-api` labels.
+2. **Tell the api which peers it may trust** by adding to `/data/synapse/.env`:
+
+   ```bash
+   TRUST_PROXY_ADDRESSES=<traefik-or-host-cidr>
+   ```
+
+   Comma-separated addresses/CIDRs (Fastify `trustProxy`). Unset, the api
+   treats the socket peer as the client and ignores forwarding headers — safe,
+   but every client then shares a single rate-limit bucket behind the proxy.
+
+Without step 1+2 every user shares one rate-limit bucket (all limiter traffic
+looks like one IP), and suspension/audit IP attribution collapses to the proxy
+address.
+
 ## 9. Troubleshooting
 
 Inspect logs:

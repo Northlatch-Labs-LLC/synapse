@@ -47,6 +47,7 @@ import {
   shutdownWebSockets,
 } from "./infrastructure/websocket/index.js"
 import { parseJsonBodyWithRawCapture } from "./infrastructure/http/json-body-parser.js"
+import { resolveRateLimitKey } from "./infrastructure/http/client-ip.js"
 
 // Module imports
 import authModule from "./modules/auth/index.js"
@@ -162,6 +163,14 @@ async function main() {
     // span-derived id would never match. Correlation across logs/traces is via
     // the trace_id that the pino mixin adds to every in-handler log line.
     genReqId: () => randomUUID(),
+    // Trust X-Forwarded-For only from explicitly configured proxy peers
+    // (TRUST_PROXY_ADDRESSES, comma-separated addresses/CIDRs — the Traefik
+    // container/host range on the managed deploy; unset ⇒ false, so req.ip is
+    // the socket peer and forwarding headers are ignored). Without this, req.ip
+    // behind a proxy is the proxy's address and every client shares one
+    // rate-limit bucket. See infrastructure/http/client-ip.ts for the full
+    // topology (Cloudflare → Traefik → api; nginx on the self-hosted dist).
+    trustProxy: config.http.trustProxy,
   })
 
   // Fastify route/handler/hook spans (OpenTelemetry). MUST be registered before
@@ -246,20 +255,21 @@ async function main() {
   await app.register(websocket)
   await app.register(multipart, { limits: { fileSize: 25 * 1024 * 1024 } })
   // Opt-in per-route rate limiting: global:false means a route enables it via
-  // its config.rateLimit (POST /api/v1/logs, /api/v1/reports). Key by the
-  // nginx-set X-Real-IP — NOT the leftmost X-Forwarded-For token, which is
-  // client-spoofable (nginx APPENDS its peer to the right of any client XFF, so
-  // the left token is attacker-controlled and an unauthenticated endpoint like
-  // /api/v1/reports could rotate it to evade the cap). nginx sets X-Real-IP to
-  // $remote_addr and proxies /api/ straight to the api, so it is the true client
-  // IP here; fall back to req.ip if the header is absent (direct in-network hit).
+  // its config.rateLimit (POST /api/v1/logs, /api/v1/reports, GET
+  // /api/v1/invites/:token). Key by the honest client-IP signal for the active
+  // topology — CF-Connecting-IP first (managed deploy: Cloudflare → Traefik →
+  // api, NO nginx; Cloudflare sets it at the edge so clients cannot spoof it
+  // past the edge, and Traefik forwards it when trustedIPs is configured — see
+  // the forwardedHeaders note in infrastructure/gridframes/), then X-Real-IP
+  // (self-hosted dist: nginx sets it to $remote_addr), then req.ip (direct
+  // in-network hits, or the proxy peer / validated XFF entry per trustProxy).
+  // The leftmost X-Forwarded-For token is NEVER consulted: it is
+  // client-controlled (proxies APPEND to the right of it) and an unauthenticated
+  // endpoint could rotate it to evade the cap. Full rationale + tests:
+  // infrastructure/http/client-ip.ts.
   await app.register(rateLimit, {
     global: false,
-    keyGenerator: (req) => {
-      const realIp = req.headers["x-real-ip"]
-      const real = Array.isArray(realIp) ? realIp[0] : realIp
-      return real?.trim() || req.ip
-    },
+    keyGenerator: (req) => resolveRateLimitKey(req.headers, req.ip),
   })
 
   // Ensure storage directory exists
