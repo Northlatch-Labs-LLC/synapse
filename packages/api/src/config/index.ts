@@ -71,6 +71,13 @@ const envObjectSchema = z.object({
   // infrastructure/http/cors-origin.ts (Finding #49: never reflect arbitrary
   // origins on a credentialed API).
   CORS_ALLOWED_ORIGINS: withDefault(z.string(), ""),
+
+  // Workspace-invite policy defaults (Finding #48 adjacent hardening): invites
+  // created WITHOUT an explicit expiry/maxUses get these, so the historical
+  // "non-expiring, unlimited-use link" default is gone. TTL is in DAYS; the
+  // redemption path enforces both (invite/repo redeemInviteTx).
+  INVITE_TTL_DAYS: withDefault(positiveInt, "7"),
+  INVITE_MAX_USES: withDefault(positiveInt, "100"),
   // Not an enum: deployments use values beyond development/production/test
   // (e.g. "staging"), and rejecting those would block startup. Consumers that
   // care about a specific mode compare the string themselves.
@@ -789,6 +796,12 @@ export const config = {
     // Exact-match CORS origin allowlist (Finding #49). See
     // infrastructure/http/cors-origin.ts.
     corsAllowedOrigins: parseCorsAllowedOrigins(env.CORS_ALLOWED_ORIGINS),
+  },
+  invites: {
+    // Finding #48 adjacent hardening: creation-time defaults for
+    // workspace invites (enforced again at redemption).
+    ttlDays: env.INVITE_TTL_DAYS,
+    maxUses: env.INVITE_MAX_USES,
   },
   app: {
     baseUrl:

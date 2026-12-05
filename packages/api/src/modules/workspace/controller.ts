@@ -839,7 +839,16 @@ export async function registerWorkspaceRoutes(fastify: FastifyInstance) {
     fastify,
     "GET",
     "/api/v1/invites/:token",
-    { schema: WorkspaceInvitePublicViewSchema, options: optionalAuthHook },
+    {
+      schema: WorkspaceInvitePublicViewSchema,
+      options: {
+        ...optionalAuthHook,
+        // Per-IP rate limit (Finding #48): the info endpoint is anonymous-
+        // capable (optionalAuth) and probes tokens by guesswork otherwise.
+        // Same opt-in pattern as POST /api/v1/logs + /api/v1/reports.
+        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+      },
+    },
     handleGetInviteInfo
   )
   appRoute(

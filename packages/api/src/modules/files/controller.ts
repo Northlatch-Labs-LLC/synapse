@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply } from "fastify"
+import { z } from "zod"
 import {
   FileParseEnqueueResultSchema,
   FileParseRunViewSchema,
+  FileRecordRedactedViewSchema,
   FileRecordViewSchema,
   StoredFileRecordViewSchema,
 } from "@synapse/shared/schemas"
@@ -19,6 +21,10 @@ import {
   readContentBufferBySha,
   getContentMimeBySha,
 } from "./service.js"
+import {
+  redactFileRecordForViewer,
+  resolveFileMetadataVisibility,
+} from "./metadata-visibility.js"
 import { canUserAccessContent } from "./content-access.js"
 import {
   enqueueFileParse,
@@ -132,11 +138,17 @@ export async function filesUploadController(app: FastifyInstance) {
 export async function filesReadController(app: FastifyInstance) {
   app.addHook("onRequest", authMiddleware)
 
+  // /info metadata visibility (Finding #48): full record for the uploader and
+  // (workspace files) for allowed members per the existing predicate; a
+  // workspace-less avatar/system file is REDACTED for every non-uploader.
+  // Route schema is the full/redacted union — handlers return exactly one arm.
   appRoute(
     app,
     "GET",
     "/files/:fileId/info",
-    { schema: FileRecordViewSchema },
+    {
+      schema: z.union([FileRecordViewSchema, FileRecordRedactedViewSchema]),
+    },
     async (request, reply) => {
       const userId = (request as any).user!.userId
       const { fileId } = request.params as { fileId: string }
@@ -146,16 +158,36 @@ export async function filesReadController(app: FastifyInstance) {
         return
       }
 
-      const allowed = await canUserAccessFileWorkspace(
-        detail.workspaceId ?? null,
-        userId
-      )
-      if (!allowed) {
-        reply.status(403).send({ error: "Forbidden" })
-        return
+      if (detail.workspaceId) {
+        // Workspace-scoped file: membership predicate (unchanged), full view.
+        const allowed = await canUserAccessFileWorkspace(
+          detail.workspaceId,
+          userId
+        )
+        if (!allowed) {
+          reply.status(403).send({ error: "Forbidden" })
+          return
+        }
+        return detail
       }
 
-      return detail
+      // Workspace-less (avatar / system) file: the access predicate returns
+      // true for everyone (content serving depends on that — unchanged), but
+      // METADATA is uploader-only. Everyone else gets the redacted render
+      // view with the same 200 — no existence oracle beyond what content
+      // serving already exposes. See metadata-visibility.ts.
+      if (
+        resolveFileMetadataVisibility(
+          {
+            workspaceId: detail.workspaceId,
+            uploaderUserId: detail.uploaderUserId,
+          },
+          userId
+        ) === "full"
+      ) {
+        return detail
+      }
+      return redactFileRecordForViewer(detail)
     }
   )
 
