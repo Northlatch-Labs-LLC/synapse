@@ -49,6 +49,7 @@ import {
 import { parseJsonBodyWithRawCapture } from "./infrastructure/http/json-body-parser.js"
 import { resolveRateLimitKey } from "./infrastructure/http/client-ip.js"
 import { buildCorsOriginChecker } from "./infrastructure/http/cors-origin.js"
+import { authMiddleware } from "./infrastructure/middleware/auth.js"
 
 // Module imports
 import authModule from "./modules/auth/index.js"
@@ -358,7 +359,13 @@ async function main() {
     await fatalExit(err, "startup:mcp-runtime-init")
   }
 
-  // Health check
+  // Health check (Finding #45): the UNAUTHENTICATED surface answers with a
+  // bare { status } — no service matrix, no embedding lastError (the old body
+  // let an anonymous prober fingerprint infra components and read provider
+  // error strings). The full detail body moved to /api/v1/health/details,
+  // registered behind the same authMiddleware every other diagnostics surface
+  // uses. HTTP status stays 200 for both outcomes so liveness probes
+  // (compose healthcheck / the deploy driver's curl -f) keep working.
   app.get("/api/v1/health", async () => {
     const [db, dbSchema, rds] = await Promise.all([
       testConnection(),
@@ -366,19 +373,36 @@ async function main() {
       testRedisConnection(),
     ])
     return {
-      status: db && dbSchema && rds ? "healthy" : "degraded",
-      services: {
-        database: db,
-        databaseSchema: dbSchema,
-        redis: rds,
-        // Informational only — memory degrades to lexical-only when embedding is
-        // down, so it must NOT pin /health to degraded. Non-blocking snapshot (no
-        // synchronous provider round-trip).
-        embedding: getEmbeddingHealth(),
-      },
-      timestamp: nowIsoInstant(),
+      status: db && dbSchema && rds ? "ok" : "degraded",
     }
   })
+
+  // Full health detail: authenticated (platform ops dashboards, the S39
+  // integration harness) — same body the public route used to leak.
+  app.get(
+    "/api/v1/health/details",
+    { preHandler: [authMiddleware] },
+    async () => {
+      const [db, dbSchema, rds] = await Promise.all([
+        testConnection(),
+        testRequiredSchema(),
+        testRedisConnection(),
+      ])
+      return {
+        status: db && dbSchema && rds ? "ok" : "degraded",
+        services: {
+          database: db,
+          databaseSchema: dbSchema,
+          redis: rds,
+          // Informational only — memory degrades to lexical-only when embedding
+          // is down, so it must NOT pin the status to degraded. Non-blocking
+          // snapshot (no synchronous provider round-trip).
+          embedding: getEmbeddingHealth(),
+        },
+        timestamp: nowIsoInstant(),
+      }
+    }
+  )
 
   // Start server
   try {

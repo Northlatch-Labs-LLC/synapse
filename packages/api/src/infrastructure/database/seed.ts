@@ -586,7 +586,37 @@ async function countCatalogItems(
   return Number(result.rows[0]?.count || 0)
 }
 
+/**
+ * Finding #62 guard: seedDatabase upserts two DEMO super_admin accounts with a
+ * hardcoded known password ("demo1234" — kept deterministic ON PURPOSE so the
+ * dev/bootstrap experience stays reproducible; see seedCredentialUser below).
+ * That is exactly right for a laptop and exactly wrong for production: anyone
+ * could sign in as demo@synapse.dev / yihang@synapse.dev with full platform
+ * admin. So seeding REFUSES when NODE_ENV === "production" unless the operator
+ * explicitly opts in with ALLOW_DEMO_SEED=true (set it only when you accept
+ * known-credential super_admins on that host; rotate the passwords afterwards
+ * or delete the accounts). Production catalogs (actors/skills/MCP plugins)
+ * are seeded by the deploy driver's dedicated prod seed script instead — see
+ * infrastructure/gridframes/deploy-gridframes.sh. Exported pure (env passed
+ * in) so the guard is unit-testable without touching the database.
+ */
+export function assertDemoSeedAllowed(
+  env: Pick<NodeJS.ProcessEnv, "NODE_ENV" | "ALLOW_DEMO_SEED">
+): void {
+  if (env.NODE_ENV === "production" && env.ALLOW_DEMO_SEED !== "true") {
+    throw new Error(
+      "Refusing to seed: NODE_ENV is production and these seeds create demo " +
+        "super_admin accounts with a well-known password (demo@synapse.dev / " +
+        "yihang@synapse.dev / demo1234). Set ALLOW_DEMO_SEED=true ONLY if you " +
+        "understand and accept known-credential platform admins on this host " +
+        "(then rotate or delete those accounts), or use the dedicated " +
+        "production catalog seed instead."
+    )
+  }
+}
+
 export async function seedDatabase() {
+  assertDemoSeedAllowed(process.env)
   console.log("Seeding refactored database...")
   await ensureStorageDir()
 

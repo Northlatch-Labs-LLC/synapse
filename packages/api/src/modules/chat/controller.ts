@@ -157,17 +157,33 @@ function replyChatError(reply: any, error: unknown) {
 export default async function chatController(app: FastifyInstance) {
   app.addHook("onRequest", authMiddleware)
 
-  // Authenticated read-only debug endpoint: returns the in-process
+  // Platform-super-admin-only debug endpoint: returns the in-process
   // duplicate_*_total counters maintained in ./observability.ts. Useful
   // for the S6 dedup integration tests and for an ops dashboard. Auth
   // is required (via the onRequest hook above) so anonymous callers
   // can't probe the counter; no per-workspace data is exposed.
+  // Finding #60: this sibling previously MISSED the isPlatformSuperAdmin gate
+  // the GC route below has — a plain authenticated user could read process
+  // internals (message-duplication rates). Same gate + status/code, for the
+  // same reason the GC route documents: _debug surfaces are process-wide, so
+  // the narrower super_admin scope (not isPlatformAdmin, which admits
+  // workspace_admin/model_admin) is required.
   appRoute(
     app,
     "GET",
     "/api/v1/_debug/chat/dedup-counters",
     { schema: ChatDedupCountersViewSchema },
-    async () => getChatDedupCountersSnapshot()
+    async (request, reply) => {
+      const userId = getRequestUserId(request)
+      if (!(await isPlatformSuperAdmin(userId))) {
+        reply.status(403).send({
+          error: "Platform super_admin required to read dedup counters.",
+          code: "platform_super_admin_required",
+        })
+        return undefined
+      }
+      return getChatDedupCountersSnapshot()
+    }
   )
 
   // Platform-super-admin-only debug endpoint that forces a

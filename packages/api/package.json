@@ -31,6 +31,7 @@
     "db:bootstrap": "tsx src/infrastructure/database/bootstrap.ts && npm run db:codegen",
     "db:bootstrap:runtime": "tsx src/infrastructure/database/bootstrap.ts",
     "db:seed": "tsx src/infrastructure/database/seed.ts",
+    "db:migrate:api-keys": "tsx src/infrastructure/database/migrations/20261205_000001_model_binding_api_key_encryption.ts",
     "db:seed:builtin-mcp": "tsx src/infrastructure/database/seed-builtin-mcp-plugins.ts",
     "db:seed:model-groups": "tsx src/infrastructure/database/seed-model-groups/cli.ts",
     "db:rebuild": "tsx src/infrastructure/database/rebuild.ts && npm run db:codegen",
