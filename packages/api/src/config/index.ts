@@ -9,6 +9,7 @@ import { z } from "zod"
 
 import { createLogger } from "../infrastructure/logger/index.js"
 import { parseTrustProxyAddresses } from "../infrastructure/http/client-ip.js"
+import { parseCorsAllowedOrigins } from "../infrastructure/http/cors-origin.js"
 import {
   SANDBOX_ADAPTER_KEYS,
   isRegisteredSandboxAdapterKey,
@@ -65,6 +66,11 @@ const envObjectSchema = z.object({
   // socket peer is req.ip and forwarding headers are ignored. The GridFrames
   // deploy sets this to the Traefik/host range; see infrastructure/gridframes.
   TRUST_PROXY_ADDRESSES: withDefault(z.string(), ""),
+  // Exact-match CORS origin allowlist (comma/newline-separated). Unset falls
+  // back to the production web origins — see
+  // infrastructure/http/cors-origin.ts (Finding #49: never reflect arbitrary
+  // origins on a credentialed API).
+  CORS_ALLOWED_ORIGINS: withDefault(z.string(), ""),
   // Not an enum: deployments use values beyond development/production/test
   // (e.g. "staging"), and rejecting those would block startup. Consumers that
   // care about a specific mode compare the string themselves.
@@ -780,6 +786,9 @@ export const config = {
     // Fastify `trustProxy` — the parsed TRUST_PROXY_ADDRESSES list (false when
     // unset). See infrastructure/http/client-ip.ts for the topology notes.
     trustProxy: parseTrustProxyAddresses(env.TRUST_PROXY_ADDRESSES),
+    // Exact-match CORS origin allowlist (Finding #49). See
+    // infrastructure/http/cors-origin.ts.
+    corsAllowedOrigins: parseCorsAllowedOrigins(env.CORS_ALLOWED_ORIGINS),
   },
   app: {
     baseUrl:

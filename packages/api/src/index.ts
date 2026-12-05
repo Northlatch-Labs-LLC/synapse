@@ -48,6 +48,7 @@ import {
 } from "./infrastructure/websocket/index.js"
 import { parseJsonBodyWithRawCapture } from "./infrastructure/http/json-body-parser.js"
 import { resolveRateLimitKey } from "./infrastructure/http/client-ip.js"
+import { buildCorsOriginChecker } from "./infrastructure/http/cors-origin.js"
 
 // Module imports
 import authModule from "./modules/auth/index.js"
@@ -244,8 +245,17 @@ async function main() {
   })
 
   // Plugins
+  // CORS is an EXACT-MATCH origin allowlist (CORS_ALLOWED_ORIGINS, default the
+  // production web origins — Finding #49). The previous `origin: true` +
+  // `credentials: true` pair reflected ANY Origin on a cookie-authenticated API,
+  // i.e. a credentialed cross-origin grant to every website. With the checker,
+  // allowlisted origins are reflected verbatim (never `*` — required when
+  // cookies ride along) and everything else resolves to `false`, which makes
+  // @fastify/cors emit NO CORS headers at all — including
+  // Access-Control-Allow-Credentials. Same-origin traffic needs no CORS headers.
+  // Matrix-tested in cors-origin.test.ts.
   await app.register(cors, {
-    origin: true,
+    origin: buildCorsOriginChecker(config.http.corsAllowedOrigins),
     credentials: true,
     // Let cross-origin JS read the Server-Timing trace metric (same-origin
     // can already).
