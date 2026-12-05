@@ -35,6 +35,7 @@ import {
   teardownChatStack,
   registerTestUser,
   createTestWorkspace,
+  promoteTestUserToSuperAdmin,
   type ApiClient,
   type ChatStack,
 } from "./harness/index.js"
@@ -55,8 +56,20 @@ async function readDedupCounters(client: ApiClient) {
   return client.json<Record<string, number>>("/_debug/chat/dedup-counters")
 }
 
-test("duplicate read-watermark POST bumps duplicate_watermark_post_total", async () => {
+// Finding #60 gated /_debug/chat/dedup-counters to platform super_admins
+// (same as its realtime-outbox-gc sibling), so the fixture user is promoted
+// directly in the test DB before any counter read. Reading with the SAME
+// client that exercises the chat surfaces also keeps auth-endpoint traffic at
+// one sign-up + one sign-in per test — BA's built-in credential limiter
+// (3/10s per IP) 429s anything chattier.
+async function registerSuperAdminUser() {
   const ctx = await registerTestUser(stack!.baseClient)
+  await promoteTestUserToSuperAdmin(ctx.user.id)
+  return ctx
+}
+
+test("duplicate read-watermark POST bumps duplicate_watermark_post_total", async () => {
+  const ctx = await registerSuperAdminUser()
   const ws = await createTestWorkspace(ctx.client)
   const created = await ctx.client.json<{
     conversation: { conversationId: string }
@@ -112,7 +125,7 @@ test("first read-watermark POST on a fresh conversation does NOT bump duplicate_
   // conversation), it was wrongly counted as a duplicate even though
   // it was the inaugural write. Now the counter requires an existing
   // row before firing.
-  const ctx = await registerTestUser(stack!.baseClient)
+  const ctx = await registerSuperAdminUser()
   const ws = await createTestWorkspace(ctx.client)
   const created = await ctx.client.json<{
     conversation: { conversationId: string }
@@ -155,7 +168,7 @@ test("first read-watermark POST on a fresh conversation does NOT bump duplicate_
 })
 
 test("duplicate clientMessageId send-message bumps duplicate_clientmessageid_send_total", async () => {
-  const ctx = await registerTestUser(stack!.baseClient)
+  const ctx = await registerSuperAdminUser()
   const ws = await createTestWorkspace(ctx.client)
   const created = await ctx.client.json<{
     conversation: { conversationId: string }

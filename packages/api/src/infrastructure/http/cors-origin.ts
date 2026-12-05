@@ -56,6 +56,21 @@ export function checkCorsOrigin(
 }
 
 /**
+ * The @fastify/cors `origin` callback signature (OriginFunction). The runtime
+ * hands the serialized request Origin header — ABSENT on same-origin traffic
+ * that carries no Origin — so `string | undefined` is part of the contract.
+ */
+export type CorsOriginCallback = (
+  err: Error | null,
+  origin: string | boolean | RegExp | Array<string | boolean | RegExp>
+) => void
+
+export type CorsOriginFn = (
+  origin: string | undefined,
+  cb: CorsOriginCallback
+) => void
+
+/**
  * Build the @fastify/cors `origin` callback function. Allowlisted origins are
  * reflected verbatim (so the response's Access-Control-Allow-Origin always
  * names exactly the request's Origin, never `*` — a requirement when cookies
@@ -64,10 +79,7 @@ export function checkCorsOrigin(
  */
 export function buildCorsOriginChecker(
   allowlist: readonly string[]
-): (
-  origin: string | undefined,
-  cb: (err: Error | null, origin?: string | boolean) => void
-) => void {
+): CorsOriginFn {
   return (origin, cb) => {
     const result = checkCorsOrigin(origin, allowlist)
     if (result.allowed) {

@@ -8,6 +8,8 @@
 
 import { randomBytes } from "node:crypto"
 
+import { verifyTestUserEmail } from "./db.js"
+
 export interface ApiClient {
   baseUrl: string
   token?: string
@@ -127,8 +129,12 @@ export async function registerTestUser(
   const password = "Test12345!"
   const name = options?.name ?? `Test ${email}`
 
+  // Sign-up NO LONGER mints a session: email verification is required
+  // (Finding #46 — requireEmailVerification). Verify the address directly in
+  // the test DB (what the emailed verification link does), then sign in and
+  // use the sign-in session for the rest of the fixture.
   const registerRes = await baseClient.json<{
-    token?: string
+    token?: string | null
     user: { id: string; email: string; name: string }
   }>("/auth/sign-up/email", {
     method: "POST",
@@ -138,10 +144,32 @@ export async function registerTestUser(
     json: { email, password, name },
   })
 
-  const sessionToken = registerRes.token
+  await verifyTestUserEmail(registerRes.user.email)
+
+  const signInRes = await baseClient.fetch("/auth/sign-in/email", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-forwarded-for": `203.0.113.${Math.floor(Math.random() * 200) + 1}`,
+    },
+    body: JSON.stringify({ email, password }),
+  })
+  if (!signInRes.ok) {
+    throw new Error(
+      `sign-in failed for fixture user (${signInRes.status}); email verification step did not apply?`
+    )
+  }
+  const signInBody = (await signInRes.json()) as { token?: string }
+  // Prefer the bearer-plugin JSON token; fall back to the session cookie.
+  let sessionToken = signInRes.headers
+    .getSetCookie()
+    .find((c) => c.includes("session_token="))
+    ?.split("session_token=")[1]
+    ?.split(";")[0]
+  if (!sessionToken) sessionToken = signInBody.token
   if (!sessionToken) {
     throw new Error(
-      "sign-up response missing session token; is emailAndPassword.autoSignIn enabled?"
+      "sign-in response missing session token (bearer plugin); cannot build the authenticated fixture client"
     )
   }
   return {

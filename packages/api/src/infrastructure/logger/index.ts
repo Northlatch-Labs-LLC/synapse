@@ -109,6 +109,10 @@ const SCOPE_TO_DOMAIN: Readonly<Record<string, DomainScope>> = {
   config: { domain: "infra", component: "config" },
   crypto: { domain: "infra", component: "crypto" },
   database: { domain: "infra", component: "database" },
+  "database.migration.api-key-encryption": {
+    domain: "infra",
+    component: "database.migration.api-key-encryption",
+  },
   "device-task-sweeper": { domain: "devices", component: "task-sweeper" },
   "documents.facade": { domain: "documents", component: "facade" },
   "documents.llamaparse": { domain: "documents", component: "llamaparse" },

@@ -13,12 +13,12 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import { decrypt, isEncrypted } from "../../infrastructure/crypto/index.js"
-import { encryptModelApiKey } from "./repo.js"
-import { toResolvedModelConfig, type GroupItemRow } from "./resolver.js"
+import { encryptModelApiKey, type ModelGroupItemRow } from "./repo.js"
+import { toResolvedModelConfig } from "./resolver.js"
 
 const SECRET = "sk-gateway-test-key-0123456789abcdef"
 
-function makeRow(apiKey: string): GroupItemRow {
+function makeRow(apiKey: string): ModelGroupItemRow {
   return {
     groupId: "g-1",
     groupName: "Primary",
@@ -42,7 +42,7 @@ function makeRow(apiKey: string): GroupItemRow {
     providerOptions: null,
     requestTimeoutMs: null,
     maxRetries: null,
-  } as unknown as GroupItemRow
+  } as unknown as ModelGroupItemRow
 }
 
 test("encryptModelApiKey produces a decryptable enc:v2: envelope", () => {

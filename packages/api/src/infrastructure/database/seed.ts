@@ -600,9 +600,10 @@ async function countCatalogItems(
  * infrastructure/gridframes/deploy-gridframes.sh. Exported pure (env passed
  * in) so the guard is unit-testable without touching the database.
  */
-export function assertDemoSeedAllowed(
-  env: Pick<NodeJS.ProcessEnv, "NODE_ENV" | "ALLOW_DEMO_SEED">
-): void {
+export function assertDemoSeedAllowed(env: {
+  NODE_ENV?: string
+  ALLOW_DEMO_SEED?: string
+}): void {
   if (env.NODE_ENV === "production" && env.ALLOW_DEMO_SEED !== "true") {
     throw new Error(
       "Refusing to seed: NODE_ENV is production and these seeds create demo " +

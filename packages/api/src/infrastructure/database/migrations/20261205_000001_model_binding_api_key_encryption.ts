@@ -22,16 +22,20 @@
 import { resolve } from "node:path"
 import { sql } from "kysely"
 import { encrypt } from "../../crypto/index.js"
+import { createLogger } from "../../logger/index.js"
 import { db, withDbTransaction } from "../kysely.js"
+
+const log = createLogger("database.migration.api-key-encryption")
 
 export const MIGRATION_VERSION = "20261205_000001"
 export const MIGRATION_DESCRIPTION =
   "model_binding_versions.api_key encrypted at rest (enc:v2 envelope, shared master key)"
 
 /** Refuse without a real key source — see the file comment. */
-export function assertEncryptionKeyConfigured(
-  env: Pick<NodeJS.ProcessEnv, "MCP_ENCRYPTION_KEY" | "APP_SECRET">
-): void {
+export function assertEncryptionKeyConfigured(env: {
+  MCP_ENCRYPTION_KEY?: string
+  APP_SECRET?: string
+}): void {
   const hasKey = Boolean(
     env.MCP_ENCRYPTION_KEY?.trim() || env.APP_SECRET?.trim()
   )
@@ -80,14 +84,14 @@ if (process.argv[1] && resolve(process.argv[1]) === __filename) {
   migrateModelBindingApiKeys()
     .then(async (result) => {
       await recordMigrationVersion()
-      console.log(
-        `model api-key encryption: scanned ${result.scanned} row(s), ` +
-          `encrypted ${result.encrypted}. Migration ${MIGRATION_VERSION} recorded.`
+      log.info(
+        { scanned: result.scanned, encrypted: result.encrypted },
+        `model api-key encryption backfill complete; migration ${MIGRATION_VERSION} recorded`
       )
       process.exit(0)
     })
     .catch((err) => {
-      console.error("Model api-key encryption migration failed:", err)
+      log.error({ err }, "model api-key encryption migration failed")
       process.exit(1)
     })
 }
