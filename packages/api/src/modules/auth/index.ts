@@ -8,6 +8,10 @@ import type {
 import { fromNodeHeaders } from "better-auth/node"
 import { z } from "zod"
 import { auth } from "./better-auth.js"
+import {
+  normalizeSignUpResponseShape,
+  SIGN_UP_EMAIL_PATH,
+} from "./signup-response-shape.js"
 import { resolveOAuthErrorRedirect } from "./oauth-error-routing.js"
 import { getProfile, updateProfile, AuthError } from "./service.js"
 import { emailEnvFrom, isEmailConfigured } from "../email/index.js"
@@ -209,6 +213,30 @@ async function handleWithBetterAuth(
   }
 
   const arrayBuffer = await response.arrayBuffer()
+
+  // Anti-enumeration shape normalization for /sign-up/email (Finding #46 —
+  // see signup-response-shape.ts). Only the JSON success bodies are touched;
+  // anything non-JSON or non-2xx passes through byte-identical.
+  const contentType = response.headers.get("content-type") ?? ""
+  if (
+    url.pathname === SIGN_UP_EMAIL_PATH &&
+    response.status >= 200 &&
+    response.status < 300 &&
+    contentType.includes("application/json") &&
+    arrayBuffer.byteLength > 0
+  ) {
+    try {
+      const normalized = normalizeSignUpResponseShape(
+        url.pathname,
+        JSON.parse(new TextDecoder().decode(arrayBuffer))
+      )
+      return reply.send(Buffer.from(JSON.stringify(normalized)))
+    } catch {
+      // Malformed upstream JSON: forward it untouched rather than 500-ing a
+      // body we could not parse.
+    }
+  }
+
   return reply.send(Buffer.from(arrayBuffer))
 }
 

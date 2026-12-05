@@ -10,6 +10,7 @@ import {
   ResolvedModelPlan,
 } from "@synapse/shared"
 import { DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ATTEMPT_POLICY } from "./defaults.js"
+import { decrypt } from "../../infrastructure/crypto/index.js"
 import {
   type ModelGroupCandidateRow,
   type ModelGroupItemRow,
@@ -210,7 +211,21 @@ async function listGroupItems(groupId: string): Promise<GroupItemRow[]> {
   return listGroupItemRows(groupId)
 }
 
-function toResolvedModelConfig(row: GroupItemRow): ResolvedModelConfig | null {
+/**
+ * Row → call-time model config. Exported for the api-key encryption tests
+ * (same "exported for wiring tests" precedent as isOAuthCallbackEarlyError).
+ *
+ * Finding #63: v.apiKey is stored envelope-encrypted (enc:v2:, see
+ * encryptModelApiKey in repo.ts) and is decrypted HERE — the single consumer
+ * that needs the plaintext (the provider factory). decrypt() passes values
+ * without the enc: prefix through untouched, so pre-migration plaintext rows
+ * keep resolving until the backfill runs. A corrupt envelope (wrong/rotated
+ * key, tampered bytes) throws — a loud failure on the chat path is correct;
+ * silently sending ciphertext as the bearer key would just 401 at the vendor.
+ */
+export function toResolvedModelConfig(
+  row: GroupItemRow
+): ResolvedModelConfig | null {
   if (
     !row.currentVersionId ||
     !row.providerKind ||
@@ -221,6 +236,7 @@ function toResolvedModelConfig(row: GroupItemRow): ResolvedModelConfig | null {
   ) {
     return null
   }
+  const apiKey = decrypt(row.apiKey)
 
   const features = row.features ?? {}
   const multimodalConfig = recordValue(features.multimodal)
@@ -247,7 +263,7 @@ function toResolvedModelConfig(row: GroupItemRow): ResolvedModelConfig | null {
     providerKind: row.providerKind as ProviderKind,
     vendor: row.vendor,
     apiStyle,
-    apiKey: row.apiKey,
+    apiKey,
     baseUrl: row.baseUrl,
     modelName: row.modelName,
     maxOutputTokens: row.maxOutputTokens || DEFAULT_MAX_TOKENS,

@@ -139,6 +139,39 @@ async function withTestClient<T>(
   }
 }
 
+/**
+ * Mark a test user's email verified directly in the test DB — the equivalent
+ * of what the emailed verification link does. Needed since Finding #46 made
+ * credential sign-up require email verification (sign-up no longer mints a
+ * session; registerTestUser uses this before signing in).
+ */
+export async function verifyTestUserEmail(email: string): Promise<void> {
+  await withTestClient(async (client) => {
+    await client.query(
+      `UPDATE users SET email_verified = TRUE WHERE email = $1`,
+      [email]
+    )
+  })
+}
+
+/**
+ * Grant a test user the platform `super_admin` access binding directly in the
+ * test DB. Used by tests that read platform-super-admin-only surfaces (e.g.
+ * the /_debug/chat routes since Finding #60 gated them).
+ */
+export async function promoteTestUserToSuperAdmin(
+  userId: string
+): Promise<void> {
+  await withTestClient(async (client) => {
+    await client.query(
+      `INSERT INTO platform_access_bindings (user_id, access_key, source)
+       VALUES ($1, 'super_admin', 'manual')
+       ON CONFLICT (user_id, access_key) DO NOTHING`,
+      [userId]
+    )
+  })
+}
+
 export async function resetDb(): Promise<void> {
   // Safety guardrails for the most destructive operation in the suite
   // (DROP/CREATE DATABASE). Enforced here so EVERY caller is covered, including

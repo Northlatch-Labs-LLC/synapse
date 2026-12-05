@@ -15,8 +15,10 @@ import {
 import {
   buildPasswordResetEmail,
   buildPasswordResetUrl,
+  buildVerificationEmail,
   buildWelcomeEmail,
   emailEnvFrom,
+  EMAIL_VERIFICATION_TOKEN_TTL_MINUTES,
   PASSWORD_RESET_TOKEN_TTL_MINUTES,
   sendPlatformEmail,
 } from "../email/index.js"
@@ -373,9 +375,23 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
-    // Password reset via email. NOTE: requireEmailVerification stays OFF —
-    // enabling it would lock every existing unverified user out of their
-    // account (WhatsApp-OTP and Feishu users never verify an email at all).
+    // Email verification is REQUIRED before a credential sign-in mints a
+    // session (Finding #46: previously every fresh sign-up got a live session
+    // and duplicate-email sign-up answered with the USER_ALREADY_EXISTS
+    // enumeration oracle). Effects:
+    //   - sign-up NEVER mints a session — BA answers { token: null, user } and
+    //     sends the verification email (see emailVerification below); the user
+    //     signs in after clicking through.
+    //   - unverified credential sign-in gets BA's 403 EMAIL_NOT_VERIFIED.
+    //   - duplicate-email sign-up returns the SAME generic 200 { token: null,
+    //     user:<synthetic> } shape as a fresh sign-up (BA hashes the submitted
+    //     password for timing parity), removing the enumeration oracle.
+    // Only the credential path is gated — WhatsApp-OTP and Feishu OAuth
+    // sessions don't run through sign-in/email and are unaffected.
+    // ROLLOUT NOTE: credential users who signed up before this change with an
+    // unverified email must re-verify (the send-verification-email endpoint
+    // below covers that) — they cannot sign in until they do.
+    requireEmailVerification: true,
     // Keep the token TTL in sync with the expiry copy in the reset email
     // (PASSWORD_RESET_TOKEN_TTL_MINUTES is Better Auth's 3600s default).
     resetPasswordTokenExpiresIn: PASSWORD_RESET_TOKEN_TTL_MINUTES * 60,
@@ -414,15 +430,56 @@ export const auth = betterAuth({
     },
   },
 
+  // Email verification delivery (requireEmailVerification above). Same
+  // non-fatal send contract as sendResetPassword: sendPlatformEmail maps
+  // provider failures to results and anything else is caught and logged — a
+  // broken mailer must never turn a sign-up into a 500. The `url` BA hands us
+  // is its OWN served route (${baseURL}/verify-email?token=...), so unlike the
+  // reset link it is sent as-is; it lands on /api/v1/auth/verify-email, which
+  // consumes the token and redirects to callbackURL. Origin comes from
+  // config.auth.baseUrl (APP_BASE_URL) via BA's baseURL. No synthetic-address
+  // guard needed here: phone/Feishu users never run the credential sign-up
+  // path, so this hook only ever sees real inboxes.
+  emailVerification: {
+    expiresIn: EMAIL_VERIFICATION_TOKEN_TTL_MINUTES * 60,
+    sendVerificationEmail: async ({ user, url }) => {
+      try {
+        const result = await sendPlatformEmail(emailEnvFrom(process.env), {
+          to: user.email,
+          ...buildVerificationEmail({
+            url,
+            name: user.name,
+            expiresInMinutes: EMAIL_VERIFICATION_TOKEN_TTL_MINUTES,
+          }),
+        })
+        if (result.sent) {
+          log.info({ userId: user.id }, "Verification email sent")
+        } else {
+          log.warn(
+            { userId: user.id, reason: result.reason },
+            "Verification email not sent (non-fatal)"
+          )
+        }
+      } catch (error) {
+        log.error(
+          { err: error, userId: user.id },
+          "Failed to send verification email (non-fatal)"
+        )
+      }
+    },
+  },
+
   account: {
     modelName: "account",
     // Encrypt provider access/refresh tokens at rest with the BA secret.
     encryptOAuthTokens: true,
     accountLinking: {
       enabled: true,
-      // No trusted providers and implicit linking OFF: until real email
-      // verification exists, never auto-link an OAuth identity onto an existing
-      // (possibly admin) account by matching email.
+      // No trusted providers and implicit linking OFF (kept even now that email
+      // verification exists): email verification proves inbox ownership, not
+      // that an OAuth identity with the same address IS the existing (possibly
+      // admin) account. Auto-linking by email match stays off; linking happens
+      // only through explicit user action.
       trustedProviders: [],
       disableImplicitLinking: true,
     },

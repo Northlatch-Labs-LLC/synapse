@@ -1,5 +1,6 @@
 import type { InviteTrustLevel } from "@synapse/shared"
 import { dateToIsoInstant } from "@synapse/shared/datetime"
+import { config } from "../../../config/index.js"
 import {
   findInviteWithWorkspaceName,
   insertInvite,
@@ -21,6 +22,30 @@ export type InvitePublicLookup =
   | { ok: true; record: WorkspaceInviteWithWorkspaceNameRecord }
   | { ok: false; reason: "not_found" | "expired" | "max_uses" }
 
+/**
+ * Finding #48 adjacent hardening: the historical defaults ("no expiry,
+ * unlimited uses") turned every share link into a permanent open door, so a
+ * created-without-limits invite now gets the deployment policy
+ * (INVITE_TTL_DAYS, default 7d; INVITE_MAX_USES, default 100). Redemption
+ * enforces both independently (redeemInviteTx) — this is the creation-side
+ * default, not a duplicate check. Pure (policy passed in) so the matrix is
+ * unit-testable without env/module mocking.
+ */
+export type InvitePolicy = { ttlDays: number; maxUses: number }
+
+export function applyInvitePolicyDefaults(
+  input: {
+    maxUses?: number
+    expiresInHours?: number
+  },
+  policy: InvitePolicy = config.invites
+): { maxUses: number; expiresInHours: number } {
+  return {
+    maxUses: input.maxUses ?? policy.maxUses,
+    expiresInHours: input.expiresInHours ?? policy.ttlDays * 24,
+  }
+}
+
 export async function createInvite(input: {
   workspaceId: string
   createdByWorkspaceMemberId: string
@@ -29,16 +54,23 @@ export async function createInvite(input: {
   /**
    * Relative TTL in hours. The absolute `expires_at` is derived here from the
    * SERVER clock — the client clock is never trusted to mint an authoritative
-   * expiry. Omit for a non-expiring invite.
+   * expiry. Omitted (and maxUses omitted) values fall back to the deployment
+   * invite policy (applyInvitePolicyDefaults) — invites are never unlimited.
    */
   expiresInHours?: number
 }): Promise<WorkspaceInviteRecord | null> {
+  const defaults = applyInvitePolicyDefaults({
+    maxUses: input.maxUses,
+    expiresInHours: input.expiresInHours,
+  })
   const { expiresInHours, ...rest } = input
-  const expiresAt =
-    expiresInHours !== undefined
-      ? dateToIsoInstant(new Date(Date.now() + expiresInHours * 3_600_000))
-      : undefined
-  return (await insertInvite({ ...rest, expiresAt })) ?? null
+  const expiresAt = dateToIsoInstant(
+    new Date(Date.now() + defaults.expiresInHours * 3_600_000)
+  )
+  return (
+    (await insertInvite({ ...rest, maxUses: defaults.maxUses, expiresAt })) ??
+    null
+  )
 }
 
 export async function listWorkspaceInvites(

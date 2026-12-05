@@ -13,6 +13,7 @@ import {
   withDbTransaction,
   type KyselyDb,
 } from "../../infrastructure/database/kysely.js"
+import { encrypt, isEncrypted } from "../../infrastructure/crypto/index.js"
 import type { SubjectRef } from "@synapse/shared"
 import type { ModelGroupOwnerType } from "@synapse/shared/types"
 import {
@@ -1132,6 +1133,18 @@ export async function softDeleteModelGroupCascade(
 // --- item writes ---
 
 /**
+ * Finding #63: model_binding_versions.api_key is a provider credential, so it
+ * is stored envelope-encrypted at rest (`enc:v2:…`, the SAME master key source
+ * as MCP/IM credentials — infrastructure/crypto). Idempotent on purpose:
+ * updateModelItem re-uses the CURRENT version's stored value when the caller
+ * changes config without a new key, so an already-encrypted value must pass
+ * through untouched (never double-encrypt).
+ */
+export function encryptModelApiKey(apiKey: string): string {
+  return isEncrypted(apiKey) ? apiKey : encrypt(apiKey)
+}
+
+/**
  * addModelItem's write flow as ONE transaction: insert the binding, insert
  * version 1, then point the binding's currentVersionId at it.
  */
@@ -1181,7 +1194,7 @@ export async function insertModelItemWithVersion(params: {
         version: params.version.version,
         providerKind: params.version.providerKind,
         vendor: params.version.vendor,
-        apiKey: params.version.apiKey,
+        apiKey: encryptModelApiKey(params.version.apiKey),
         baseUrl: params.version.baseUrl,
         modelName: params.version.modelName,
         maxOutputTokens: params.version.maxOutputTokens,
@@ -1245,7 +1258,7 @@ export async function applyModelItemUpdate(params: {
           version: params.newVersion.version,
           providerKind: params.newVersion.providerKind,
           vendor: params.newVersion.vendor,
-          apiKey: params.newVersion.apiKey,
+          apiKey: encryptModelApiKey(params.newVersion.apiKey),
           baseUrl: params.newVersion.baseUrl,
           modelName: params.newVersion.modelName,
           maxOutputTokens: params.newVersion.maxOutputTokens,

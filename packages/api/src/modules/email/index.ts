@@ -15,9 +15,12 @@ export {
 export {
   buildPasswordResetEmail,
   buildPasswordResetUrl,
+  buildVerificationEmail,
   buildWelcomeEmail,
+  EMAIL_VERIFICATION_TOKEN_TTL_MINUTES,
   PASSWORD_RESET_PATH,
   PASSWORD_RESET_TOKEN_TTL_MINUTES,
   type PasswordResetEmailInput,
+  type VerificationEmailInput,
   type WelcomeEmailInput,
 } from "./content.js"

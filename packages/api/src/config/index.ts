@@ -8,6 +8,8 @@ import "../infrastructure/runtime-tuning-bootstrap.js"
 import { z } from "zod"
 
 import { createLogger } from "../infrastructure/logger/index.js"
+import { parseTrustProxyAddresses } from "../infrastructure/http/client-ip.js"
+import { parseCorsAllowedOrigins } from "../infrastructure/http/cors-origin.js"
 import {
   SANDBOX_ADAPTER_KEYS,
   isRegisteredSandboxAdapterKey,
@@ -59,6 +61,23 @@ function optionalPositiveInt() {
 const envObjectSchema = z.object({
   PORT: withDefault(port, "3001"),
   HOST: withDefault(z.string().min(1), "0.0.0.0"),
+  // Comma/newline-separated addresses/CIDRs of the reverse-proxy peers whose
+  // X-Forwarded-For may be trusted (Fastify `trustProxy`). Unset => false: the
+  // socket peer is req.ip and forwarding headers are ignored. The GridFrames
+  // deploy sets this to the Traefik/host range; see infrastructure/gridframes.
+  TRUST_PROXY_ADDRESSES: withDefault(z.string(), ""),
+  // Exact-match CORS origin allowlist (comma/newline-separated). Unset falls
+  // back to the production web origins — see
+  // infrastructure/http/cors-origin.ts (Finding #49: never reflect arbitrary
+  // origins on a credentialed API).
+  CORS_ALLOWED_ORIGINS: withDefault(z.string(), ""),
+
+  // Workspace-invite policy defaults (Finding #48 adjacent hardening): invites
+  // created WITHOUT an explicit expiry/maxUses get these, so the historical
+  // "non-expiring, unlimited-use link" default is gone. TTL is in DAYS; the
+  // redemption path enforces both (invite/repo redeemInviteTx).
+  INVITE_TTL_DAYS: withDefault(positiveInt, "7"),
+  INVITE_MAX_USES: withDefault(positiveInt, "100"),
   // Not an enum: deployments use values beyond development/production/test
   // (e.g. "staging"), and rejecting those would block startup. Consumers that
   // care about a specific mode compare the string themselves.
@@ -770,6 +789,20 @@ export const config = {
   port: env.PORT,
   host: env.HOST,
   nodeEnv: env.NODE_ENV,
+  http: {
+    // Fastify `trustProxy` — the parsed TRUST_PROXY_ADDRESSES list (false when
+    // unset). See infrastructure/http/client-ip.ts for the topology notes.
+    trustProxy: parseTrustProxyAddresses(env.TRUST_PROXY_ADDRESSES),
+    // Exact-match CORS origin allowlist (Finding #49). See
+    // infrastructure/http/cors-origin.ts.
+    corsAllowedOrigins: parseCorsAllowedOrigins(env.CORS_ALLOWED_ORIGINS),
+  },
+  invites: {
+    // Finding #48 adjacent hardening: creation-time defaults for
+    // workspace invites (enforced again at redemption).
+    ttlDays: env.INVITE_TTL_DAYS,
+    maxUses: env.INVITE_MAX_USES,
+  },
   app: {
     baseUrl:
       env.APP_BASE_URL ||

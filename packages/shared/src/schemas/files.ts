@@ -90,6 +90,32 @@ export const StoredFileRecordViewSchema = FileRecordViewSchema.extend({
 })
 export type StoredFileRecordView = z.infer<typeof StoredFileRecordViewSchema>
 
+/**
+ * REDACTED /files/:fileId/info view (Finding #48): what a NON-uploader sees
+ * for a workspace-less file (avatar / system asset). Everything a client needs
+ * to RENDER the file is kept (url/fullUrl, mimeType, sizeBytes, contentKind);
+ * identity + provenance metadata is dropped (uploaderUserId always null, no
+ * originalName / sha256 / storageBackend / originSummary — the dicebear
+ * subject and uploader identity never leave the server). A 200 with this body
+ * is also what unrelated users get for a missing/foreign workspace-less file,
+ * so no existence oracle opens up. Full metadata remains uploader-only (and
+ * per the workspace predicate for workspace files).
+ */
+export const FileRecordRedactedViewSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string().nullish(),
+  uploaderUserId: z.null(),
+  url: z.string(),
+  fullUrl: z.string(),
+  mimeType: z.string(),
+  contentKind: z.enum(CANONICAL_FILE_CATEGORIES),
+  sizeBytes: z.number(),
+  createdAt: IsoInstantStringSchema,
+})
+export type FileRecordRedactedViewSchemaType = z.infer<
+  typeof FileRecordRedactedViewSchema
+>
+
 /** A single parse-run output (extracted text / structured json / derived file). */
 export const FileParseOutputViewSchema = z.object({
   id: z.string(),
