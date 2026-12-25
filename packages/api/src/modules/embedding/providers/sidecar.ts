@@ -1,6 +1,6 @@
-// Shared HTTP-client embedding provider factory. The local bge-m3 sidecar and the
-// generic openai-compatible cloud adapter both POST a batch of texts to an HTTP
-// endpoint and get back a batch of vectors; they differ ONLY in the request body,
+// Shared HTTP-client embedding provider factory. Out-of-process embedding
+// adapters (such as the generic openai-compatible adapter) POST a batch of texts
+// to an HTTP endpoint and get back a batch of vectors; they differ ONLY in the request body,
 // the auth headers, and where the vectors live in the response. So the fetch +
 // timeout + failure classification + never-reject guarantee live here ONCE, and
 // each adapter is a small options object (mirrors modules/transcription/sidecar.ts).

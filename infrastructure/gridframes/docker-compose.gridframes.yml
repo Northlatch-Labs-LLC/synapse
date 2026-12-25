@@ -108,15 +108,13 @@ services:
       PORT: "3001"
       HOST: "0.0.0.0"
       STORAGE_DIR: /app/storage/files
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
-      EMBEDDING_LOCAL_URL: http://embed:8775/
-      EMBEDDING_LOCAL_MODEL: bge-m3
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-none}
       EMBEDDING_DIMENSION: "1024"
       OCR_PROVIDER: tesseract
-      TESSERACT_URL: http://tesseract-ocr:8771/
-      TESSERACT_LANGS: chi_sim+chi_tra+eng+jpn
+      TESSERACT_URL: http://sidecars:8771/
+      TESSERACT_LANGS: eng
       DOCUMENT_EXTRACTION_PROVIDER: local
-      DOCEXTRACT_URL: http://docextract:8776/
+      DOCEXTRACT_URL: http://sidecars:8776/
       DOCEXTRACT_ENGINE_VERSION: tika-3.0.0
       SANDBOX_PROVIDER: none
       OTEL_SERVICE_NAME: synapse-api
@@ -221,49 +219,23 @@ services:
           cpus: "2.0"
           memory: 2g
 
-  tesseract-ocr:
+  sidecars:
     build:
       context: .
-      dockerfile: infrastructure/Dockerfile.tesseract
-    container_name: synapse-tesseract-ocr
+      dockerfile: infrastructure/Dockerfile.sidecars
+    container_name: synapse-sidecars
     restart: unless-stopped
     logging: *default-logging
     environment:
-      TESSERACT_HOST: 0.0.0.0
+      SIDECAR_HOST: 0.0.0.0
       TESSERACT_PORT: "8771"
-      TESSERACT_DEFAULT_LANGS: chi_sim+chi_tra+eng+jpn
-    networks:
-      - default
-    <<: *limit-small
-
-  docextract:
-    build:
-      context: .
-      dockerfile: infrastructure/Dockerfile.docextract
-    container_name: synapse-docextract
-    restart: unless-stopped
-    logging: *default-logging
-    environment:
+      DOCEXTRACT_PORT: "8776"
+      TESSERACT_DEFAULT_LANGS: eng
       TIKA_VERSION: 3.0.0
-    networks:
-      - default
-    <<: *limit-small
-
-  embed:
-    build:
-      context: .
-      dockerfile: infrastructure/Dockerfile.embed
-    container_name: synapse-embed
-    restart: unless-stopped
-    logging: *default-logging
-    environment:
-      EMBED_MODEL: bge-m3
-      EMBED_HOST: 0.0.0.0
-      EMBED_PORT: "8775"
     networks:
       - default
     deploy:
       resources:
         limits:
-          cpus: "2.0"
-          memory: 3g
+          cpus: "0.5"
+          memory: 128m

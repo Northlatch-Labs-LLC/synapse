@@ -3,9 +3,8 @@ import assert from "node:assert/strict"
 
 // Configure the embedding layer BEFORE importing config (validated once at import).
 // Active provider = openai-compatible so the facade's dimension contract + batch
-// splitting are exercised; the local adapter is configured too (URL present) so its
-// wire mapping can be tested directly. EMBEDDING_DIMENSION=4 keeps hand-written test
-// vectors small.
+// splitting are exercised. EMBEDDING_DIMENSION=4 keeps hand-written test vectors
+// small.
 process.env.EMBEDDING_PROVIDER = "openai-compatible"
 process.env.EMBEDDING_DIMENSION = "4"
 process.env.EMBEDDING_OPENAI_BASE_URL = "https://embed.test/v1/"
@@ -13,12 +12,9 @@ process.env.EMBEDDING_OPENAI_API_KEY = "sk-test"
 process.env.EMBEDDING_OPENAI_MODEL = "text-embedding-test"
 process.env.EMBEDDING_OPENAI_MAX_BATCH = "2"
 process.env.EMBEDDING_OPENAI_INPUT_ROLE_MODE = "jina-task"
-process.env.EMBEDDING_LOCAL_URL = "http://embed.test/"
-process.env.EMBEDDING_LOCAL_MODEL = "bge-m3"
 
 const { selectEmbeddingProvider, resolveEmbeddingProvider } =
   await import("./registry.js")
-const { localEmbeddingProvider } = await import("./providers/local.js")
 const { openAiCompatibleProvider } =
   await import("./providers/openai-compatible.js")
 const { embedQuery, embedPassages, getEmbeddingHealth } =
@@ -74,10 +70,12 @@ test("registry resolves the configured provider", () => {
   assert.equal(provider.engineVersion, `text-embedding-test:${DIM}`)
 })
 
-test("unknown/none providers resolve to the null provider (ok:false)", async () => {
+test("unknown/none/retired-local providers resolve to the null provider (ok:false)", async () => {
   const none = selectEmbeddingProvider("none")
+  const retiredLocal = selectEmbeddingProvider("local")
   const bogus = selectEmbeddingProvider("does-not-exist")
   assert.equal(none.key, "none")
+  assert.equal(retiredLocal.key, "none")
   assert.equal(bogus.key, "none")
   assert.equal(none.isConfigured(), false)
   const result = await none.embed({ texts: ["x"], inputType: "query" })
@@ -152,26 +150,6 @@ test("openai adapter never rejects on a network error", async () => {
   assert.equal(r.ok, false)
   assert.equal(r.retryable, true)
   assert.match(r.error ?? "", /ECONNREFUSED/)
-})
-
-// --- local adapter (shared factory, different wire shape) --------------------
-
-test("local adapter posts {texts,input_type} and reads {embeddings}", async () => {
-  const capture: Array<Record<string, unknown>> = []
-  globalThis.fetch = (async (_url: string, init: { body: string }) => {
-    const body = JSON.parse(init.body)
-    capture.push(body)
-    return jsonResponse(200, { embeddings: [unit(0), unit(1)], dim: DIM })
-  }) as unknown as typeof fetch
-  const result = await localEmbeddingProvider.embed({
-    texts: ["a", "b"],
-    inputType: "passage",
-  })
-  assert.equal(result.ok, true)
-  assert.equal(result.vectors.length, 2)
-  assert.deepEqual(capture[0].texts, ["a", "b"])
-  assert.equal(capture[0].input_type, "passage")
-  assert.equal(localEmbeddingProvider.engineVersion, `bge-m3:${DIM}`)
 })
 
 // --- facade: dimension contract ---------------------------------------------

@@ -2,8 +2,8 @@
 //
 // The api core bundles NO embedding engine. It selects a provider by env
 // (config.embedding.provider) and calls the facade (index.ts). Every provider —
-// the local bge-m3 sidecar and, later, cloud vendors behind the generic
-// openai-compatible adapter — is an out-of-process adapter behind this interface.
+// cloud or self-hosted endpoints behind the generic openai-compatible adapter —
+// is an out-of-process adapter behind this interface.
 // Modelled on modules/transcription/ + modules/ocr/.
 //
 // This layer is NOT memory-specific: memory is the first consumer, future
@@ -46,13 +46,13 @@ export interface EmbeddingResult {
 }
 
 export interface EmbeddingProvider {
-  /** stable id, e.g. "local" | "openai-compatible" | "none" */
+  /** stable id, e.g. "openai-compatible" | "none" */
   readonly key: string
   /** cache-key component + provenance/log field. Encodes the model AND its output
-   *  width (e.g. "bge-m3:1024") so the "one active embedding space" identity is a
-   *  single string: two providers serving the SAME model+dim (local bge-m3 vs a
-   *  cloud bge-m3) share it — swapping between them is safe — while any model or
-   *  dim change flips it, which the boot guard uses to refuse a corrupting swap. */
+   *  width (e.g. "text-embedding-v3:1024") so the "one active embedding space"
+   *  identity is a single string: swapping to another endpoint serving the same
+   *  model+dim is safe, while any model or dim change flips it, which the boot
+   *  guard uses to refuse a corrupting swap. */
   readonly engineVersion: string
   /** DECLARED output width. The one field OCR/transcription lack; load-bearing —
    *  the facade rejects any row whose length !== this, and the boot guard asserts

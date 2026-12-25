@@ -263,20 +263,11 @@ export function getEmbeddingHealth(): EmbeddingHealth {
   }
 }
 
-/** Fire-and-forget warmup: probe the local sidecar so it loads its model + the
- *  health snapshot reflects reachability. No-op for `none` (disabled) and cloud
- *  (avoid spending on a boot canary; first real embed populates the snapshot). */
-export async function warmEmbeddingProvider(): Promise<void> {
-  const provider = resolveEmbeddingProvider()
-  if (provider.key !== "local" || !provider.isConfigured()) return
-  const result = await embedQuery("warmup")
-  if (!result.ok) {
-    log.warn(
-      { error: result.error, provider: provider.key },
-      "embedding warmup probe failed (memory will run lexical-only until it recovers)"
-    )
-  }
-}
+/** Explicit no-op retained for boot-lifecycle compatibility: the local bge-m3
+ *  sidecar was retired (default is `none` / lexical-only), and cloud providers
+ *  (`openai-compatible`) avoid boot canaries so the first real embed populates
+ *  the health snapshot. */
+export async function warmEmbeddingProvider(): Promise<void> {}
 
 export { resolveEmbeddingProvider } from "./registry.js"
 export type {

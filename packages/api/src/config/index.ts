@@ -198,26 +198,17 @@ const envObjectSchema = z.object({
   MEMORY_SUMMARY_DECAY_FLOOR: withDefault(unitFloat, "0.35"),
 
   // ===== Embedding (text → dense vector) =====
-  // The api bundles NO embedding engine. EMBEDDING_PROVIDER selects an
-  // out-of-process provider: the local bge-m3 sidecar, or a cloud/self-host
-  // vendor via the generic openai-compatible adapter (OpenAI / DashScope-compat /
-  // Zhipu / SiliconFlow / TEI / Ollama / vLLM). Default resolves to "none" =>
-  // semantic memory indexing is disabled and recall degrades to lexical-only (NOT
-  // an error). Serves memory today + intelligent-retrieval later. The compose
-  // production profile sets this to "local" + starts the embed sidecar.
+  // The api bundles NO embedding engine. EMBEDDING_PROVIDER selects "none"
+  // (default — semantic memory indexing disabled, recall uses Postgres lexical
+  // search with zero local RAM and zero DB migration) or "openai-compatible" (an
+  // external cloud/self-host vendor such as OpenAI / DashScope-compat / Zhipu /
+  // SiliconFlow / TEI / Ollama / vLLM). The local bge-m3 sidecar was retired.
   EMBEDDING_PROVIDER: z.string().optional(),
   // Deployment-wide vector width. MUST equal the pgvector column typmod (the boot
-  // guard asserts it) AND a width the active provider can emit. Default 1024 =
-  // bge-m3 native + DashScope-v3 / Cohere-v3 / Jina-v3 / SiliconFlow-bge-m3.
+  // guard asserts it when a provider is active) AND a width the provider can emit.
   EMBEDDING_DIMENSION: withDefault(positiveInt, "1024"),
   EMBEDDING_BATCH_SIZE: withDefault(positiveInt, "12"),
   EMBEDDING_QUERY_CACHE_TTL_SEC: withDefault(nonNegativeInt, "86400"),
-  // local sidecar (bge-m3). URL required when EMBEDDING_PROVIDER=local. The model
-  // LABEL must match the baked sidecar model (provenance + cache key + the "one
-  // embedding space" identity, so a cloud serving the same model+dim is compatible).
-  EMBEDDING_LOCAL_URL: withDefault(z.string(), ""),
-  EMBEDDING_LOCAL_MODEL: withDefault(z.string().min(1), "bge-m3"),
-  EMBEDDING_LOCAL_TIMEOUT_MS: withDefault(positiveInt, "30000"),
   // openai-compatible cloud/self-host. Selecting it sends memory text (query +
   // every indexed passage) to EMBEDDING_OPENAI_BASE_URL — a PII-egress event, so
   // the boot gate requires https:// and warns which host receives the data.
@@ -243,11 +234,13 @@ const envObjectSchema = z.object({
   // The api bundles NO document-parsing engine (the 5th sibling of the OCR /
   // embedding / transcription / realtime-ASR provider abstractions).
   // DOCUMENT_EXTRACTION_PROVIDER selects an out-of-process provider: the local
-  // Apache Tika sidecar, or a cloud/API vendor (TextIn xParse). Default resolves
-  // to "none" => PDF + office parsing is SKIPPED (a LOUD boot warning fires, and
-  // each affected upload records a skip — never a crash). The compose production
-  // profile sets this to "local" + starts the docextract sidecar. NOTE: this is
-  // a clean-break replacement of the old in-process `pdf-parse` — a bare deploy
+  // consolidated lite sidecar (sidecars/lite, Poppler + zipfile) or an external
+  // Apache Tika-compatible HTTP endpoint, or a cloud/API vendor (TextIn xParse /
+  // LlamaParse). Default resolves to "none" => PDF + office parsing is SKIPPED
+  // (a LOUD boot warning fires, and each affected upload records a skip — never
+  // a crash). The compose production profile sets this to "local" + starts the
+  // unified `sidecars` container. NOTE: this is a clean-break replacement of the
+  // old in-process `pdf-parse` — a bare deploy
   // that upgrades the image WITHOUT setting this + a sidecar loses PDF parsing.
   DOCUMENT_EXTRACTION_PROVIDER: z.string().optional(),
   // local Apache Tika sidecar. URL required when provider=local (superRefine).
@@ -574,14 +567,6 @@ export const envSchema = envObjectSchema.superRefine((env, ctx) => {
   // A selected embedding provider must have its reach-env, or the api would boot
   // "configured" and then fail every embed at request time (silently lexical).
   const embeddingProvider = resolveEmbeddingProviderName(env)
-  if (embeddingProvider === "local" && !env.EMBEDDING_LOCAL_URL?.trim()) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["EMBEDDING_LOCAL_URL"],
-      message:
-        "EMBEDDING_LOCAL_URL is required when EMBEDDING_PROVIDER=local (the api runs no in-process embedding engine)",
-    })
-  }
   if (embeddingProvider === "openai-compatible") {
     const baseUrl = env.EMBEDDING_OPENAI_BASE_URL?.trim()
     if (!baseUrl) {
@@ -1002,14 +987,6 @@ export const config = {
     dimension: env.EMBEDDING_DIMENSION,
     batchSize: env.EMBEDDING_BATCH_SIZE,
     queryCacheTtlSec: env.EMBEDDING_QUERY_CACHE_TTL_SEC,
-    local: {
-      // Trimmed so a whitespace-only value is the empty string the adapter's
-      // isConfigured()/`if (!url)` guard treats as unconfigured (the boot gate
-      // rejects it for an explicit local selection).
-      url: env.EMBEDDING_LOCAL_URL.trim(),
-      model: env.EMBEDDING_LOCAL_MODEL,
-      timeoutMs: env.EMBEDDING_LOCAL_TIMEOUT_MS,
-    },
     openai: {
       baseUrl: env.EMBEDDING_OPENAI_BASE_URL.trim(),
       apiKey: env.EMBEDDING_OPENAI_API_KEY.trim(),

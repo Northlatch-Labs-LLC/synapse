@@ -1,5 +1,5 @@
-// tesseract OCR provider — a thin HTTP client to the tesseract sidecar
-// (sidecars/tesseract, native tesseract-ocr behind FastAPI). Per the
+// tesseract OCR provider — a thin HTTP client to the consolidated lite sidecar
+// (sidecars/lite, native tesseract-ocr CLI behind pure-stdlib Python). Per the
 // zero-OCR-api decision the api runs NO tesseract engine in-process. All the
 // wire/retry logic lives in buildSidecarOcrProvider; this file only supplies the
 // tesseract-specific ids + config. engineVersion "7" and parserKey

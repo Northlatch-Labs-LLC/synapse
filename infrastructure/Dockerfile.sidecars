@@ -1,0 +1,35 @@
+# Consolidated lightweight sidecars — pure Python 3 stdlib (zero pip deps, no JVM,
+# no ONNX/bge-m3 weights). Serves:
+#   - :8771  Tesseract CLI OCR (eng)
+#   - :8776  Document extraction (Poppler pdfinfo/pdftotext + zipfile DOCX/EPUB + text)
+# Build context is the repo ROOT:
+#   docker build -f infrastructure/Dockerfile.sidecars -t synapse-sidecars .
+
+FROM alpine:3.20
+
+RUN apk add --no-cache \
+    python3 \
+    poppler-utils \
+    tesseract-ocr \
+    tesseract-ocr-data-eng \
+  && adduser -D -u 10001 sidecars
+
+WORKDIR /app
+COPY sidecars/lite/synapse-sidecars.py /app/synapse-sidecars.py
+RUN chmod 755 /app/synapse-sidecars.py && chown -R sidecars:sidecars /app
+
+USER sidecars
+
+ENV PYTHONUNBUFFERED=1 \
+    SIDECAR_HOST=0.0.0.0 \
+    TESSERACT_PORT=8771 \
+    DOCEXTRACT_PORT=8776 \
+    TESSERACT_DEFAULT_LANGS=eng \
+    TIKA_VERSION=3.0.0
+
+EXPOSE 8771 8776
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD python3 -c "import urllib.request,json,sys; ok=all(json.load(urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz',timeout=3))['ready'] for p in (8771,8776)); sys.exit(0 if ok else 1)" || exit 1
+
+CMD ["python3", "/app/synapse-sidecars.py"]

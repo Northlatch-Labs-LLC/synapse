@@ -81,14 +81,13 @@ RUN cp packages/api/src/infrastructure/database/schema.sql packages/api/dist/inf
 
 # OCR is NOT bundled in the api image (zero-OCR-api): the api runs no OCR
 # engine and no tessdata is baked here. OCR runs out-of-process in a sidecar
-# (sidecars/tesseract, sidecars/ppocr) reached over HTTP, selected by
+# (sidecars/lite, or optional sidecars/ppocr) reached over HTTP, selected by
 # OCR_PROVIDER + the sidecar URL env. See docs/ocr-abstraction-layer-plan-2026-07-01.md.
 
 # Embedding is NOT bundled in the api image (zero-embedding-api): the api runs no
-# embedding engine and no model is baked here. Embedding runs out-of-process — the
-# local bge-m3 sidecar (sidecars/embed) or a cloud vendor — reached over HTTP,
-# selected by EMBEDDING_PROVIDER + the provider env. See
-# docs/embedding-abstraction-layer-plan-2026-07-02.md.
+# embedding engine and no model is baked here. Default is EMBEDDING_PROVIDER=none
+# (lexical recall, zero local RAM); optional external HTTP providers use
+# EMBEDDING_PROVIDER=openai-compatible.
 
 # --- BUILD-TIME ASSERTION: native bindings load (no silent runtime ENOENT) ---
 # --ignore-scripts skipped postinstall; prove the prebuilt native modules the API

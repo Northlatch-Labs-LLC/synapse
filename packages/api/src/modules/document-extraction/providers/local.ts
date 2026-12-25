@@ -1,10 +1,9 @@
 // Local document-extraction provider — a thin HTTP client to the docextract
-// sidecar (sidecars/docextract, Apache Tika Server behind a FastAPI shim). The api
-// runs NO document engine in-process. All wire/retry logic lives in
-// buildSidecarDocumentProvider; this file only supplies the local-specific ids +
-// config + format coverage. engineVersion is a static provenance label kept in
-// single-knob lockstep with the TIKA_VERSION baked into the sidecar image (compose
-// sets config.documentExtraction.local.engineVersion from the same value).
+// endpoint (sidecars/lite, Poppler + zipfile pure-stdlib Python, or an external
+// Apache Tika-compatible sidecar). The api runs NO document engine in-process.
+// All wire/retry logic lives in buildSidecarDocumentProvider; this file only
+// supplies the local-specific ids + config + format coverage. parserKey "tika"
+// and engineVersion are preserved for DB file_parse_runs provenance parity.
 
 import { config } from "../../../config/index.js"
 import { createLogger } from "../../../infrastructure/logger/index.js"

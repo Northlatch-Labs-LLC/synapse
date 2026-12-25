@@ -34,7 +34,7 @@ EOF
   chmod 600 "$ENV_FILE"
 fi
 
-echo "building images (api, web, tesseract-ocr, docextract, embed)"
+echo "building images (api, web, sidecars)"
 docker compose --env-file /data/synapse/.env -f docker-compose.gridframes.yml build
 
 echo "starting data stores"
@@ -44,7 +44,7 @@ echo "waiting for postgres + redis health"
 docker compose --env-file /data/synapse/.env -f docker-compose.gridframes.yml up -d --wait postgres redis
 
 echo "starting api + web + sidecars"
-docker compose --env-file /data/synapse/.env -f docker-compose.gridframes.yml up -d --wait api web tesseract-ocr docextract embed
+docker compose --env-file /data/synapse/.env -f docker-compose.gridframes.yml up -d --wait api web sidecars
 
 echo "applying database schema (db:bootstrap:runtime)"
 docker compose --env-file /data/synapse/.env -f docker-compose.gridframes.yml run --rm api \

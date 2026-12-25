@@ -1,14 +1,15 @@
 // Embedding provider registry — selects the active adapter from
 // config.embedding.provider. The api core never imports a concrete engine; it goes
-// through here. An unknown or "none" provider resolves to the null provider (always
-// ok:false, retryable:false), which the query path degrades to lexical-only recall
-// and the index path records as an intentional "semantic disabled" (lexical_ready).
+// through here. Valid providers are "none" (default, lexical-only recall) and
+// "openai-compatible" (external HTTP API). The legacy local bge-m3 sidecar was
+// removed; any unknown provider (including legacy "local") warns once and resolves
+// to the null provider (always ok:false, retryable:false), which degrades recall
+// to lexical-only and records indexing as "lexical_ready".
 // Mirrors modules/transcription/registry.ts + modules/asr/registry.ts (the
 // select/resolve split so the switch is unit-testable without the config singleton).
 
 import { config } from "../../config/index.js"
 import { createLogger } from "../../infrastructure/logger/index.js"
-import { localEmbeddingProvider } from "./providers/local.js"
 import { openAiCompatibleProvider } from "./providers/openai-compatible.js"
 import type { EmbeddingProvider } from "./types.js"
 
@@ -37,15 +38,13 @@ const nullProvider: EmbeddingProvider = {
  */
 export function selectEmbeddingProvider(name: string): EmbeddingProvider {
   switch (name) {
-    case "local":
-      return localEmbeddingProvider
     case "openai-compatible":
       return openAiCompatibleProvider
     case "none":
       return nullProvider
     default:
-      // A selected-but-unrecognized provider (typo, or one not yet wired) must be a
-      // LOUD skip, not a silent no-op.
+      // A selected-but-unrecognized provider (typo, retired "local", or one not
+      // yet wired) must be a LOUD skip, not a silent no-op.
       if (!warnedUnknownProviders.has(name)) {
         warnedUnknownProviders.add(name)
         log.warn(
