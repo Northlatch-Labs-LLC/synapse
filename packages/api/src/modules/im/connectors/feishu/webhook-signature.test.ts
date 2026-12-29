@@ -62,7 +62,7 @@ test("verifies verificationToken against payload.token and payload.header.token 
 })
 
 test("hashes rawBody when provided instead of re-serializing payload", () => {
-  const ts = "1700000000"
+  const ts = String(Math.floor(Date.now() / 1000))
   const nonce = "abc"
   const key = "secret"
   const rawBody = '{ "b" : 2 , "a" : 1 }'
@@ -86,7 +86,7 @@ test("hashes rawBody when provided instead of re-serializing payload", () => {
 })
 
 test("verifies valid signature", () => {
-  const ts = "1700000000"
+  const ts = String(Math.floor(Date.now() / 1000))
   const nonce = "abc"
   const key = "secret"
   const payload = { hello: "world" }
@@ -105,8 +105,31 @@ test("verifies valid signature", () => {
   )
 })
 
+test("rejects stale or future timestamps beyond 300s skew", () => {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const nonce = "abc"
+  const key = "secret"
+  const payload = { hello: "world" }
+  for (const offset of [-301, 301]) {
+    const ts = String(nowSec + offset)
+    const sig = sign(ts, nonce, key, payload)
+    assert.equal(
+      verifyFeishuWebhookSignature({
+        headers: {
+          "x-lark-request-timestamp": ts,
+          "x-lark-request-nonce": nonce,
+          "x-lark-signature": sig,
+        },
+        payload,
+        encryptKey: key,
+      }),
+      false
+    )
+  }
+})
+
 test("rejects tampered payload", () => {
-  const ts = "1700000000"
+  const ts = String(Math.floor(Date.now() / 1000))
   const nonce = "abc"
   const key = "secret"
   const sig = sign(ts, nonce, key, { hello: "world" })

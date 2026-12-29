@@ -49,6 +49,16 @@ export interface FeishuSignatureInput {
   verificationToken?: string
 }
 
+const MAX_TIMESTAMP_SKEW_SECONDS = 300
+
+function isTimestampWithinSkew(timestamp: string): boolean {
+  if (!/^\d+$/.test(timestamp)) return false
+  const parsedSeconds = Number(timestamp)
+  if (!Number.isSafeInteger(parsedSeconds)) return false
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  return Math.abs(nowSeconds - parsedSeconds) <= MAX_TIMESTAMP_SKEW_SECONDS
+}
+
 export function verifyFeishuWebhookSignature(
   input: FeishuSignatureInput
 ): boolean {
@@ -58,6 +68,7 @@ export function verifyFeishuWebhookSignature(
     const nonce = nonEmpty(input.headers["x-lark-request-nonce"])
     const signature = nonEmpty(input.headers["x-lark-signature"])
     if (!timestamp || !nonce || !signature) return false
+    if (!isTimestampWithinSkew(timestamp)) return false
 
     const bodyStr =
       typeof input.rawBody === "string"

@@ -65,6 +65,7 @@ export async function findInviteWithWorkspaceName(
     .selectAll("wi")
     .select("w.name as workspaceName")
     .where("wi.token", "=", token)
+    .where("w.deletedAt", "is", null)
     .executeTakeFirst()
 }
 
@@ -138,8 +139,12 @@ export async function redeemInviteInTransaction(
     .selectFrom("workspaces")
     .select("name")
     .where("id", "=", invite.workspaceId)
+    .where("deletedAt", "is", null)
     .forUpdate()
     .executeTakeFirst()
+  if (!workspace) {
+    throw new Error("Workspace not found")
+  }
 
   if (invite.isRevoked) {
     throw new Error("Invite has been revoked")

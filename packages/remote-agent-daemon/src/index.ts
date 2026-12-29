@@ -405,15 +405,16 @@ class DaemonSupervisor {
 
   private async connectOnce() {
     const wsUrl = toWsUrl(this.config.serverUrl)
-    wsUrl.searchParams.set("key", this.config.apiKey)
     log("info", "daemon", "Connecting to server", {
-      url: wsUrl
-        .toString()
-        .replace(this.config.apiKey, maskSecret(this.config.apiKey)),
+      url: wsUrl.toString(),
     })
 
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(wsUrl)
+      const ws = new WebSocket(wsUrl, {
+        headers: {
+          authorization: `Bearer ${this.config.apiKey}`,
+        },
+      })
       this.ws = ws
       let heartbeatTimer: NodeJS.Timeout | null = null
       // Δ5 dead-peer detection. The api replies {type:"pong"} to every

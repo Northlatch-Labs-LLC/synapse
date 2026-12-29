@@ -34,6 +34,14 @@ export interface RipgrepDispatchInput {
   deps?: RipgrepDeps
 }
 
+export class RipgrepInvalidRequestError extends Error {
+  readonly code = "invalid_request" as const
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "RipgrepInvalidRequestError"
+  }
+}
+
 export interface RipgrepHit {
   path: string
   score?: number
@@ -144,6 +152,9 @@ async function runRgStream(opts: {
       }
     }, SEARCH_TIMEOUT_MS)
     let stopped = false
+    child.stderr?.on("data", () => {
+      // Drain stderr so rg cannot deadlock on a full pipe buffer.
+    })
     child.stdout?.on("data", (chunk: Buffer | string) => {
       if (stopped) return
       const s = typeof chunk === "string" ? chunk : chunk.toString("utf8")
@@ -222,23 +233,30 @@ export async function dispatchRipgrep(
     args.push("--glob", "!.synapse-internal/**")
     if (input.glob) args.push("--glob", input.glob)
     if (input.regex) {
-      args.push("--pcre2", input.query)
+      args.push("--pcre2")
     } else {
-      args.push("--fixed-strings", input.query)
+      args.push("--fixed-strings")
     }
-    args.push(...allowedHostPaths)
+    args.push("--", input.query, ...allowedHostPaths)
   } else {
     // mode=path
     args.push("--files", "--no-messages")
     args.push("--glob", "!.synapse-internal/**")
-    args.push(...allowedHostPaths)
+    args.push("--", ...allowedHostPaths)
   }
   const hits: RipgrepHit[] = []
   const seen = new Set<string>()
   const targetCount = input.offset + input.limit
   let regexFilter: RegExp | null = null
-  if (input.mode === "path" && input.query.length > 0) {
-    regexFilter = input.regex ? new RegExp(input.query) : null
+  if (input.mode === "path" && input.query.length > 0 && input.regex) {
+    try {
+      regexFilter = new RegExp(input.query)
+    } catch (err) {
+      throw new RipgrepInvalidRequestError(
+        `invalid_request: invalid regex pattern: ${(err as Error).message}`,
+        { cause: err }
+      )
+    }
   }
   let globFilter: ((path: string) => boolean) | null = null
   if (input.mode === "path" && input.glob) {

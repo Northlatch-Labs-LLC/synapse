@@ -57,7 +57,7 @@ export async function startPairingSession(
 ): Promise<RuntimePairingTicketView> {
   const url = joinUrl(
     serverOrigin,
-    `/api/v1/workspaces/${workspaceId}/devices/pairing-sessions`
+    `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices/pairing-sessions`
   )
   const res = await fetch(url, {
     method: "POST",

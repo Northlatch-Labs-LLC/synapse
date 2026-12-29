@@ -9,6 +9,8 @@ import type {
   ChatSocketEventPayloadMap,
   SystemEvent,
 } from "@synapse/shared"
+import { config } from "../../config/index.js"
+import { checkCorsOrigin } from "../http/cors-origin.js"
 import { onEvent } from "../events/index.js"
 import { handleRemoteAgentDaemonConnection } from "../../modules/remote-agents/service.js"
 import { isShuttingDown } from "../shutdown/state.js"
@@ -487,10 +489,28 @@ export function setupWebSocket(app: FastifyInstance) {
                   //    frame -> validate it as a bearer token;
                   //  - web / Expo web rely on the signed session cookie carried
                   //    on the upgrade request -> validate from the handshake
-                  //    headers.
-                  const authenticated = frameToken
-                    ? await authenticateSessionToken(frameToken)
-                    : await authenticateSessionFromHeaders(req.headers)
+                  //    headers (with Origin allowlist check to prevent CSWSH).
+                  let authenticated
+                  if (frameToken) {
+                    authenticated = await authenticateSessionToken(frameToken)
+                  } else {
+                    const originHeader =
+                      typeof req.headers?.origin === "string"
+                        ? req.headers.origin
+                        : undefined
+                    if (
+                      !checkCorsOrigin(
+                        originHeader,
+                        config.http.corsAllowedOrigins
+                      ).allowed
+                    ) {
+                      closeClient(clientId, "Origin not allowed")
+                      return
+                    }
+                    authenticated = await authenticateSessionFromHeaders(
+                      req.headers
+                    )
+                  }
                   if (!authenticated) {
                     closeClient(clientId, "Invalid or expired session")
                     return

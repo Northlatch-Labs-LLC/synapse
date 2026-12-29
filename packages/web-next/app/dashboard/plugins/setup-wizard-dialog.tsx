@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge"
 import { Check, ChevronRight, ExternalLink, HelpCircle } from "lucide-react"
 import { usePluginStore } from "@/stores/plugin-store"
 import { useWorkspace } from "@/app/dashboard/workspace-provider"
+import { sanitizeExternalHttpUrl } from "@/lib/utils"
 
 interface Props {
   plugin: MarketplacePluginView
@@ -225,29 +226,32 @@ export default function SetupWizardDialog({
               )
             })}
 
-            {step.helpUrl || step.helpText ? (
-              <div className="space-y-1.5 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-white/10 dark:bg-white/5">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-blue-400">
-                  <HelpCircle className="h-3.5 w-3.5" />
-                  Help
+            {(() => {
+              const safeHelpUrl = sanitizeExternalHttpUrl(step.helpUrl)
+              return safeHelpUrl || step.helpText ? (
+                <div className="space-y-1.5 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-white/10 dark:bg-white/5">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-blue-400">
+                    <HelpCircle className="h-3.5 w-3.5" />
+                    Help
+                  </div>
+                  {step.helpText ? (
+                    <p className="text-xs text-muted-foreground">
+                      {step.helpText}
+                    </p>
+                  ) : null}
+                  {safeHelpUrl ? (
+                    <a
+                      href={safeHelpUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
+                    >
+                      Open documentation <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : null}
                 </div>
-                {step.helpText ? (
-                  <p className="text-xs text-muted-foreground">
-                    {step.helpText}
-                  </p>
-                ) : null}
-                {step.helpUrl ? (
-                  <a
-                    href={step.helpUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300"
-                  >
-                    Open documentation <ExternalLink className="h-3 w-3" />
-                  </a>
-                ) : null}
-              </div>
-            ) : null}
+              ) : null
+            })()}
           </div>
 
           {/* Actions */}

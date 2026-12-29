@@ -10,53 +10,73 @@ import { useLogout } from "@/hooks/use-logout"
 import { WorkspaceProvider, useWorkspace } from "./workspace-provider"
 import { AppSidebar } from "@/components/app-sidebar"
 import { SiteHeader } from "@/components/site-header"
-import {
-  Bot,
-  ContactRound,
-  CreditCard,
-  MessageSquare,
-  Brain,
-  House,
-  ShieldCheck,
-  Puzzle,
-  Cpu,
-  ScrollText,
-  SquareTerminal,
-  Users,
-} from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 
-const navItems = [
-  { href: "/dashboard", label: "Home", icon: House },
-  { href: "/dashboard/chat", label: "Chat", icon: MessageSquare },
-  { href: "/dashboard/contacts", label: "Contacts", icon: ContactRound },
+const routeTitles = [
+  { href: "/dashboard", label: "Home" },
+  { href: "/dashboard/overview", label: "Overview" },
+  { href: "/dashboard/chat", label: "Chat" },
+  { href: "/dashboard/inbox", label: "Inbox" },
+  { href: "/dashboard/contacts", label: "Contacts" },
+  { href: "/dashboard/actors", label: "Actors" },
+  { href: "/dashboard/remote-agents", label: "Remote Agents" },
+  { href: "/dashboard/memories", label: "Memories" },
+  { href: "/dashboard/skills", label: "Skills" },
+  { href: "/dashboard/plugins", label: "Plugins" },
+  { href: "/dashboard/event-sources", label: "Event Sources" },
+  { href: "/dashboard/triggers", label: "Triggers" },
+  { href: "/dashboard/im", label: "IM Channels" },
+  { href: "/dashboard/devices", label: "Devices" },
+  { href: "/dashboard/authorizations", label: "Authorizations" },
+  { href: "/dashboard/organization", label: "Organization" },
+  { href: "/settings", label: "Settings" },
+  { href: "/settings/models", label: "Model Groups" },
+  { href: "/settings/models/actors", label: "Actor Assignment" },
+  { href: "/dashboard/access", label: "Access" },
+  { href: "/dashboard/users", label: "Users" },
+  { href: "/dashboard/settings", label: "Settings" },
+  { href: "/dashboard/settings/billing", label: "Billing" },
+  { href: "/dashboard/settings/roles", label: "Roles" },
   {
-    href: "/dashboard/remote-agents",
-    label: "Remote Agents",
-    icon: SquareTerminal,
+    href: "/dashboard/settings/runtime-authorizations",
+    label: "Runtime Authorizations",
   },
-  { href: "/dashboard/memories", label: "Memories", icon: Brain },
-  { href: "/dashboard/skills", label: "Skills", icon: ScrollText },
-  { href: "/dashboard/plugins", label: "Plugins", icon: Puzzle },
-  { href: "/settings/models", label: "Model Groups", icon: Cpu },
-  { href: "/settings/models/actors", label: "Actor Assignment", icon: Bot },
-  { href: "/dashboard/access", label: "Access", icon: ShieldCheck },
-  { href: "/dashboard/users", label: "Users", icon: Users },
-  { href: "/dashboard/settings/billing", label: "Billing", icon: CreditCard },
 ]
 
 function OnboardingGuard({ children }: { children: ReactNode }) {
   const router = useRouter()
-  const { needsOnboarding, loading } = useWorkspace()
+  const { needsOnboarding, loading, loadError, refreshWorkspaces } =
+    useWorkspace()
 
   useEffect(() => {
-    if (!loading && needsOnboarding) {
+    if (!loading && !loadError && needsOnboarding) {
       router.replace("/welcome")
     }
-  }, [loading, needsOnboarding, router])
+  }, [loading, loadError, needsOnboarding, router])
 
   if (loading) {
     return <WorkspaceLoadingScreen />
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-svh flex-col items-center justify-center gap-4 p-6 text-center">
+        <div className="space-y-1.5">
+          <h2 className="text-lg font-semibold text-foreground">
+            Failed to load workspace
+          </h2>
+          <p className="max-w-md text-sm text-muted-foreground">{loadError}</p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void refreshWorkspaces()}
+        >
+          Retry
+        </Button>
+      </div>
+    )
   }
 
   if (needsOnboarding) return null
@@ -78,14 +98,12 @@ function DashboardInner({ children }: { children: ReactNode }) {
     pathname.startsWith("/dashboard/actors") ||
     pathname.startsWith("/dashboard/plugins/") ||
     pathname.startsWith("/settings/models")
-  const matchedNavItem = navItems
+  const matchedRoute = routeTitles
     .filter(
       (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
     )
     .sort((left, right) => right.href.length - left.href.length)[0]
-  const pageTitle = pathname.startsWith("/dashboard/actors")
-    ? "Actors"
-    : matchedNavItem?.label || "Home"
+  const pageTitle = matchedRoute?.label || "Home"
 
   const handleLogout = () => {
     void logout().finally(() => {

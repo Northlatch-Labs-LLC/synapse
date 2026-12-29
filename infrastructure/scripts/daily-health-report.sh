@@ -50,6 +50,10 @@ VERDICT="all clear"
 [ "$steps_failed" -gt 0 ] && VERDICT="ATTENTION — agent errors in the last 24 hours"
 [ "$sessions_stuck" -gt 0 ] && VERDICT="ATTENTION — stuck agent sessions"
 
+html_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&#39;/g"
+}
+
 HTML_ROWS=""
 add_row() {
   HTML_ROWS+="<tr><td style='padding:6px 14px;border-bottom:1px solid #eee'>$1</td><td style='padding:6px 14px;border-bottom:1px solid #eee'><strong>$2</strong></td></tr>"
@@ -58,7 +62,7 @@ add_row "People registered (all time)" "$users_total ($users_active active, $use
 add_row "Agent runs in the last 24 hours" "$turns_24h"
 add_row "Model calls in the last 24 hours" "$steps_total total, $steps_failed failed"
 add_row "Agent sessions stuck for over an hour" "$sessions_stuck"
-[ -n "$never_activated" ] && add_row "Signed up but never ran an agent" "$never_activated"
+[ -n "$never_activated" ] && add_row "Signed up but never ran an agent" "$(html_escape "$never_activated")"
 
 ERR_SECTION=""
 if [ "$steps_failed" -gt 0 ]; then

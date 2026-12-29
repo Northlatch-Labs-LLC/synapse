@@ -133,6 +133,11 @@ FRP_SHARED_TOKEN_VALUE="$(read_env_value FRP_SHARED_TOKEN)"
 if [ -z "$FRP_SHARED_TOKEN_VALUE" ]; then
   FRP_SHARED_TOKEN_VALUE="$(openssl rand -hex 32)"
 fi
+# Shared internal token between api/edge and all sidecar containers.
+SYNAPSE_SIDECAR_TOKEN_VALUE="$(read_env_value SYNAPSE_SIDECAR_TOKEN)"
+if [ -z "$SYNAPSE_SIDECAR_TOKEN_VALUE" ]; then
+  SYNAPSE_SIDECAR_TOKEN_VALUE="$(openssl rand -hex 32)"
+fi
 
 upsert_env_var() {
   local file="$1"
@@ -271,6 +276,7 @@ FEISHU_INTL=false
 SANDBOX_PROVIDER=none
 SYNAPSE_DEVICE_ENVELOPE_SIGNING_KEY=$SANDBOX_SIGNING_KEY
 FRP_SHARED_TOKEN=$FRP_SHARED_TOKEN_VALUE
+SYNAPSE_SIDECAR_TOKEN=$SYNAPSE_SIDECAR_TOKEN_VALUE
 
 # Deployment domains
 SYNAPSE_DEPLOY_MODE=$DEPLOY_MODE
@@ -345,9 +351,10 @@ upsert_env_var "$ENV_FILE" SYNAPSE_PUBLIC_HOST "$PUBLIC_HOST"
 upsert_env_var "$ENV_FILE" SYNAPSE_HTTP_PORT "$HTTP_PORT"
 upsert_env_var "$ENV_FILE" SYNAPSE_PUBLIC_DOMAIN "$DOMAIN"
 upsert_env_var "$ENV_FILE" SYNAPSE_WWW_DOMAIN "$WWW_DOMAIN"
-# Sandbox secrets — added to existing .env files too (don't rotate if present).
+# Sandbox & sidecar secrets — added to existing .env files too (don't rotate if present).
 upsert_env_var "$ENV_FILE" SYNAPSE_DEVICE_ENVELOPE_SIGNING_KEY "$SANDBOX_SIGNING_KEY"
 upsert_env_var "$ENV_FILE" FRP_SHARED_TOKEN "$FRP_SHARED_TOKEN_VALUE"
+upsert_env_var "$ENV_FILE" SYNAPSE_SIDECAR_TOKEN "$SYNAPSE_SIDECAR_TOKEN_VALUE"
 upsert_env_var "$ENV_FILE" SYNAPSE_MOBILE_SHORT_DOMAIN "$MOBILE_SHORT_DOMAIN"
 upsert_env_var "$ENV_FILE" SYNAPSE_MOBILE_DOMAIN "$MOBILE_DOMAIN"
 upsert_env_var "$ENV_FILE" SYNAPSE_REGISTRY_DOMAIN "$REGISTRY_DOMAIN"

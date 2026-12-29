@@ -4,12 +4,15 @@
 package proxy
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -21,6 +24,8 @@ import (
 const (
 	// HeaderSidecarToken is the authentication header injected for upstream sidecars.
 	HeaderSidecarToken = "X-Synapse-Sidecar-Token"
+	// HeaderEdgeToken is the caller authentication header for /sidecar/ routes.
+	HeaderEdgeToken = "X-Synapse-Edge-Token"
 
 	defaultMaxRequestBodyBytes  int64 = 10 << 20 // 10 MiB
 	defaultMaxResponseBodyBytes int64 = 32 << 20 // 32 MiB
@@ -37,9 +42,12 @@ var (
 	ErrResponseTooLarge = errors.New("proxy: upstream response body exceeds limit")
 )
 
+type sidecarAuthorizedKey struct{}
+
 // Config configures the edge proxy server.
 type Config struct {
 	Upstream             *url.URL
+	EdgeToken            string
 	SidecarToken         string
 	Transport            http.RoundTripper
 	RateLimitRPS         float64
@@ -47,6 +55,7 @@ type Config struct {
 	MaxRequestBodyBytes  int64
 	MaxResponseBodyBytes int64
 	TrustProxyHeaders    bool
+	TrustedProxies       []netip.Prefix
 	NowFunc              func() time.Time
 }
 
@@ -176,7 +185,8 @@ func NewServer(cfg Config) (*Server, error) {
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
 		req.Header.Del(HeaderSidecarToken)
-		if cfg.SidecarToken != "" {
+		req.Header.Del(HeaderEdgeToken)
+		if authorized, _ := req.Context().Value(sidecarAuthorizedKey{}).(bool); authorized && cfg.SidecarToken != "" {
 			req.Header.Set(HeaderSidecarToken, cfg.SidecarToken)
 		}
 		req.Host = cfg.Upstream.Host
@@ -217,6 +227,7 @@ func NewServer(cfg Config) (*Server, error) {
 		mux:     http.NewServeMux(),
 	}
 	s.mux.HandleFunc("/healthz", s.handleHealthz)
+	s.mux.HandleFunc("/sidecar/", s.handleSidecarProxy)
 	s.mux.HandleFunc("/", s.handleProxy)
 	return s, nil
 }
@@ -236,6 +247,32 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	}
+}
+
+func (s *Server) handleSidecarProxy(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeEdgeCaller(r) {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	ctx := context.WithValue(r.Context(), sidecarAuthorizedKey{}, true)
+	s.handleProxy(w, r.WithContext(ctx))
+}
+
+func (s *Server) authorizeEdgeCaller(r *http.Request) bool {
+	if s.cfg.EdgeToken == "" {
+		return false
+	}
+	provided := strings.TrimSpace(r.Header.Get(HeaderEdgeToken))
+	if provided == "" {
+		auth := r.Header.Get("Authorization")
+		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+			provided = strings.TrimSpace(auth[7:])
+		}
+	}
+	if provided == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(s.cfg.EdgeToken)) == 1
 }
 
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
@@ -259,16 +296,38 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 	s.proxy.ServeHTTP(w, r)
 }
 
+func (s *Server) isTrustedProxy(addr netip.Addr) bool {
+	for _, prefix := range s.cfg.TrustedProxies {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) extractClientIP(r *http.Request) string {
 	if s.cfg.TrustProxyHeaders {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if ip := strings.TrimSpace(first); ip != "" {
-				return ip
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if candidate == "" {
+					continue
+				}
+				addr, err := netip.ParseAddr(candidate)
+				if err != nil {
+					continue
+				}
+				addr = addr.Unmap()
+				if !s.isTrustedProxy(addr) {
+					return addr.String()
+				}
 			}
 		}
 		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-			return xri
+			if addr, err := netip.ParseAddr(xri); err == nil {
+				return addr.Unmap().String()
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

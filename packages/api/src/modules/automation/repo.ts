@@ -1438,6 +1438,7 @@ export async function selectActiveWebhookEndpointId(
       .where("id", "=", endpointId)
       .where("workspaceId", "=", workspaceId)
       .where("status", "=", "active")
+      .where("deletedAt", "is", null)
       .limit(1)
   )
   return result.rows[0]?.id
@@ -1453,16 +1454,18 @@ export async function existsAutomationEventSourceKey(params: {
   const result = await runBuilder<{ id: string }>(
     db,
     db
-      .selectFrom("automationEventSources")
-      .select("id")
-      .where("workspaceId", "=", params.workspaceId)
-      .where("providerKind", "=", params.providerKind)
+      .selectFrom("automationEventSources as aes")
+      .innerJoin("workspaceResources as resource", "resource.id", "aes.id")
+      .select("aes.id as id")
+      .where("aes.workspaceId", "=", params.workspaceId)
+      .where("aes.providerKind", "=", params.providerKind)
       .where(
-        sql`COALESCE(provider_ref, '')`,
+        sql`COALESCE(aes.provider_ref, '')`,
         "=",
         sql`COALESCE(${params.providerRef || null}, '')`
       )
-      .where("sourceKey", "=", params.sourceKey)
+      .where("aes.sourceKey", "=", params.sourceKey)
+      .where("resource.deletedAt", "is", null)
       .limit(1)
   )
   return Boolean(result.rows[0])
@@ -1495,6 +1498,7 @@ export async function selectIntegrationEventSourceReuseRow(params: {
       .where("aes.providerKind", "=", "integration")
       .where("aes.integrationBindingId", "=", params.bindingId)
       .where("aes.sourceKey", "=", params.sourceKey)
+      .where("resource.deletedAt", "is", null)
       .limit(1)
   )
   const row = result.rows[0]
@@ -1520,16 +1524,18 @@ export async function selectAutomationEventSourceReuseRow(params: {
   const result = await runBuilder<{ id: string; metadata: unknown }>(
     db,
     db
-      .selectFrom("automationEventSources")
-      .select(["id", "metadata"])
-      .where("workspaceId", "=", params.workspaceId)
-      .where("providerKind", "=", params.providerKind)
+      .selectFrom("automationEventSources as aes")
+      .innerJoin("workspaceResources as resource", "resource.id", "aes.id")
+      .select(["aes.id as id", "aes.metadata as metadata"])
+      .where("aes.workspaceId", "=", params.workspaceId)
+      .where("aes.providerKind", "=", params.providerKind)
       .where(
-        sql`COALESCE(provider_ref, '')`,
+        sql`COALESCE(aes.provider_ref, '')`,
         "=",
         sql`COALESCE(${params.providerRef || null}, '')`
       )
-      .where("sourceKey", "=", params.sourceKey)
+      .where("aes.sourceKey", "=", params.sourceKey)
+      .where("resource.deletedAt", "is", null)
       .limit(1)
   )
   const row = result.rows[0]
@@ -2145,6 +2151,7 @@ export async function listActiveIntegrationSourceKeysForBinding(
       .where("aes.providerKind", "=", "integration")
       .where("aes.integrationBindingId", "=", bindingId)
       .where("resource.status", "in", ["active", "deprecated"])
+      .where("resource.deletedAt", "is", null)
       .orderBy("aes.sourceKey", "asc")
   )
   return Array.from(

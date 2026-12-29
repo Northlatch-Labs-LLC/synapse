@@ -41,6 +41,22 @@ spec:
                 name: {{ include "synapse.fullname" . }}-api-env
             - secretRef:
                 name: {{ .Values.api.existingSecret }}
+          env:
+            {{- if .Values.postgresql.external.enabled }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgresql.external.existingSecret }}
+                  key: password
+            {{- end }}
+            {{- if .Values.redis.external.enabled }}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.redis.external.existingSecret }}
+                  key: password
+                  optional: true
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /api/v1/health

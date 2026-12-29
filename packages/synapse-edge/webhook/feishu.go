@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,6 +28,7 @@ const (
 	DefaultMaxSkew = 300 * time.Second
 
 	defaultMaxWebhookBodyBytes int64 = 1 << 20 // 1 MiB
+	defaultMaxReplayEntries          = 10000
 )
 
 var (
@@ -40,6 +42,8 @@ var (
 	ErrTimestampOutOfWindow = errors.New("webhook: timestamp outside replay window")
 	// ErrInvalidSignature is returned when the HMAC signature does not match.
 	ErrInvalidSignature = errors.New("webhook: invalid signature")
+	// ErrReplayDetected is returned when a nonce has already been seen within the replay window.
+	ErrReplayDetected = errors.New("webhook: replay detected")
 )
 
 // Config configures the Feishu webhook verifier.
@@ -56,6 +60,8 @@ type Verifier struct {
 	maxSkew      time.Duration
 	maxBodyBytes int64
 	nowFunc      func() time.Time
+	mu           sync.Mutex
+	seenNonces   map[string]int64
 }
 
 // NewVerifier constructs a fail-closed Feishu webhook Verifier.
@@ -77,6 +83,7 @@ func NewVerifier(cfg Config) *Verifier {
 		maxSkew:      maxSkew,
 		maxBodyBytes: maxBody,
 		nowFunc:      nowFunc,
+		seenNonces:   make(map[string]int64),
 	}
 }
 
@@ -98,11 +105,11 @@ func (v *Verifier) Verify(headers http.Header, body []byte) error {
 	}
 
 	tsStr := strings.TrimSpace(headers.Get(HeaderTimestamp))
+	nonce := strings.TrimSpace(headers.Get(HeaderNonce))
 	sigHex := strings.TrimSpace(headers.Get(HeaderSignature))
-	if tsStr == "" || sigHex == "" {
+	if tsStr == "" || nonce == "" || sigHex == "" {
 		return ErrMissingHeader
 	}
-	nonce := headers.Get(HeaderNonce)
 
 	ts, err := strconv.ParseInt(tsStr, 10, 64)
 	if err != nil {
@@ -134,7 +141,45 @@ func (v *Verifier) Verify(headers http.Header, body []byte) error {
 	if !hmac.Equal(providedMAC, expectedMAC) {
 		return ErrInvalidSignature
 	}
+
+	if !v.recordNonce(nonce, now) {
+		return ErrReplayDetected
+	}
 	return nil
+}
+
+func (v *Verifier) recordNonce(nonce string, now int64) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	if exp, exists := v.seenNonces[nonce]; exists && exp >= now {
+		return false
+	}
+	if len(v.seenNonces) >= defaultMaxReplayEntries {
+		for k, exp := range v.seenNonces {
+			if exp < now {
+				delete(v.seenNonces, k)
+			}
+		}
+		if len(v.seenNonces) >= defaultMaxReplayEntries {
+			// Evict oldest-expiring entry to keep bounded memory.
+			var oldestKey string
+			var oldestExp int64
+			first := true
+			for k, exp := range v.seenNonces {
+				if first || exp < oldestExp {
+					oldestKey = k
+					oldestExp = exp
+					first = false
+				}
+			}
+			if oldestKey != "" {
+				delete(v.seenNonces, oldestKey)
+			}
+		}
+	}
+	v.seenNonces[nonce] = now + int64(v.maxSkew.Seconds())
+	return true
 }
 
 // Middleware returns an http.Handler that enforces fail-closed webhook verification

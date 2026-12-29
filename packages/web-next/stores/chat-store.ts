@@ -178,6 +178,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       remoteAgentRuntimeMap: {},
       runtimeSeqMap: {},
       totalUnread: 0,
+      typingByConversation: {},
       snapshot: null,
       loadedMessageItems: [],
     })
@@ -318,6 +319,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   loadMessages: async (workspaceId, conversationId) => {
+    const epoch = activeEpoch
     const currentSnapshot = get().snapshot
     if (!currentSnapshot?.clientInstanceId) {
       set({ loadingMessages: false })
@@ -335,7 +337,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       )
 
+      if (
+        epoch !== activeEpoch ||
+        get().snapshot?.workspaceId !== workspaceId
+      ) {
+        return
+      }
+
       set((state) => {
+        if (
+          epoch !== activeEpoch ||
+          state.snapshot?.workspaceId !== workspaceId
+        ) {
+          return state
+        }
+
         const baseSnapshot =
           state.snapshot ?? createEmptyWorkspaceSnapshot(workspaceId)
         const nextRuntimeMap = {
@@ -383,8 +399,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       })
     } catch (error) {
+      if (
+        epoch !== activeEpoch ||
+        get().snapshot?.workspaceId !== workspaceId
+      ) {
+        return
+      }
       clientLog.error("Failed to load messages:", error)
       set((state) =>
+        epoch === activeEpoch &&
+        state.snapshot?.workspaceId === workspaceId &&
         state.selectedConversationId === conversationId
           ? { loadingMessages: false }
           : state
@@ -398,6 +422,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     beforeSequence,
     limit = 100
   ) => {
+    const epoch = activeEpoch
     const currentSnapshot = get().snapshot
     if (!currentSnapshot?.clientInstanceId) {
       return null
@@ -412,10 +437,22 @@ export const useChatStore = create<ChatState>((set, get) => ({
           limit,
         }
       )
+      if (
+        epoch !== activeEpoch ||
+        get().snapshot?.workspaceId !== workspaceId
+      ) {
+        return null
+      }
+      let applied = false
       set((state) => {
-        if (state.selectedConversationId !== conversationId) {
+        if (
+          epoch !== activeEpoch ||
+          state.snapshot?.workspaceId !== workspaceId ||
+          state.selectedConversationId !== conversationId
+        ) {
           return state
         }
+        applied = true
         return {
           loadedMessageItems: mergeRawItems(
             response.items,
@@ -423,11 +460,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
           ),
         }
       })
+      if (!applied) {
+        return null
+      }
       return {
         items: response.items as never,
         hasMoreBefore: response.hasMoreBefore,
       }
     } catch (error) {
+      if (epoch !== activeEpoch) {
+        return null
+      }
       clientLog.error("Failed to load older messages:", error)
       return null
     }

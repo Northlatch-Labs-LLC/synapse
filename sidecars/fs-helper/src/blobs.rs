@@ -19,9 +19,14 @@ impl BlobStore {
         Ok(Self { root })
     }
 
-    pub fn blob_path(&self, sha256: &str) -> PathBuf {
-        let prefix = &sha256[..2.min(sha256.len())];
-        self.root.join(prefix).join(sha256)
+    pub fn blob_path(&self, sha256: &str) -> Result<PathBuf, RpcError> {
+        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(RpcError::InvalidParams(
+                "invalid sha256: expected 64 ASCII hex chars".into(),
+            ));
+        }
+        let prefix = &sha256[..2];
+        Ok(self.root.join(prefix).join(sha256))
     }
 
     /// Stream-copy `src` into a blob, double-hashing source + blob; verifies
@@ -75,7 +80,7 @@ impl BlobStore {
                 )));
             }
         }
-        let final_path = self.blob_path(&src_sha);
+        let final_path = self.blob_path(&src_sha)?;
         if let Some(parent) = final_path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -94,18 +99,18 @@ impl BlobStore {
     }
 
     pub fn read(&self, sha256: &str) -> Result<Vec<u8>, RpcError> {
-        let p = self.blob_path(sha256);
+        let p = self.blob_path(sha256)?;
         Ok(fs::read(&p)?)
     }
 
     /// True if a blob with this sha256 is present.
     pub fn exists(&self, sha256: &str) -> bool {
-        self.blob_path(sha256).exists()
+        self.blob_path(sha256).map(|p| p.exists()).unwrap_or(false)
     }
 
     /// Size in bytes of a stored blob, or None if absent.
     pub fn size_of(&self, sha256: &str) -> Result<Option<u64>, RpcError> {
-        let p = self.blob_path(sha256);
+        let p = self.blob_path(sha256)?;
         match fs::metadata(&p) {
             Ok(m) => Ok(Some(m.len())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -118,7 +123,7 @@ impl BlobStore {
     /// memory by scan_commit. Returns (sha256, size, dedup_flag).
     pub fn put_bytes(&self, bytes: &[u8]) -> Result<(String, u64, bool), RpcError> {
         let sha = hex::encode(Sha256::digest(bytes));
-        let final_path = self.blob_path(&sha);
+        let final_path = self.blob_path(&sha)?;
         if let Some(parent) = final_path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -176,7 +181,7 @@ impl BlobStore {
     /// the network PUT (`put_url_body`) runs WITHOUT the `cas_lock` held — only
     /// this read takes the lock.
     pub fn read_for_export(&self, sha256: &str) -> Result<Vec<u8>, RpcError> {
-        let src = self.blob_path(sha256);
+        let src = self.blob_path(sha256)?;
         if !src.exists() {
             return Err(RpcError::NotFound(format!("blob {sha256}")));
         }
@@ -200,7 +205,7 @@ impl BlobStore {
         dest: &Path,
         mode: u32,
     ) -> Result<(), RpcError> {
-        let src = self.blob_path(sha256);
+        let src = self.blob_path(sha256)?;
         if !src.exists() {
             return Err(RpcError::NotFound(format!("blob {sha256}")));
         }
@@ -253,7 +258,7 @@ impl BlobStore {
     /// Stage a blob's contents into a tmp file with the given token. Used by
     /// restore tmp_token mode.
     pub fn stage_to(&self, sha256: &str, dest: &Path) -> Result<u64, RpcError> {
-        let src = self.blob_path(sha256);
+        let src = self.blob_path(sha256)?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -284,7 +289,7 @@ impl BlobStore {
     }
 
     pub fn delete(&self, sha256: &str) -> Result<(), RpcError> {
-        let p = self.blob_path(sha256);
+        let p = self.blob_path(sha256)?;
         if p.exists() {
             fs::remove_file(&p)?;
         }
@@ -294,7 +299,7 @@ impl BlobStore {
     /// Age (seconds) since a blob's last modification, or None if it can't be
     /// stat'd. Used by GC to protect just-written blobs from a concurrent sweep.
     fn blob_age_secs(&self, sha256: &str) -> Option<u64> {
-        let meta = fs::metadata(self.blob_path(sha256)).ok()?;
+        let meta = fs::metadata(self.blob_path(sha256).ok()?).ok()?;
         let mtime = meta.modified().ok()?;
         mtime.elapsed().ok().map(|d| d.as_secs())
     }
@@ -544,4 +549,35 @@ fn try_reflink(src: &Path, dest: &Path) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn try_reflink(_src: &Path, _dest: &Path) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blob_path_validates_64_ascii_hex_chars() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = BlobStore::open(tmp.path()).unwrap();
+
+        let valid = "a".repeat(64);
+        let p = store.blob_path(&valid).unwrap();
+        assert!(p.ends_with(format!("blobs/aa/{valid}")));
+
+        for bad in [
+            "",
+            "abc",
+            "../etc/passwd",
+            &"g".repeat(64),
+            &"a".repeat(63),
+            &"a".repeat(65),
+        ] {
+            let err = store.blob_path(bad).unwrap_err();
+            assert!(
+                matches!(err, RpcError::InvalidParams(_)),
+                "expected InvalidParams for {bad:?}, got {err:?}"
+            );
+            assert!(!store.exists(bad));
+        }
+    }
 }

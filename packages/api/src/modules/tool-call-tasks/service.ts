@@ -764,6 +764,22 @@ async function deliverTaskNotice(
 
     const { updated, reusedExistingWakeup, wakeupEnqueued } =
       await withDbTransaction(async (trx) => {
+        const lockedRow = await selectToolCallTaskByIdForUpdate(trx, record.id)
+        if (!lockedRow) {
+          return {
+            updated: record,
+            reusedExistingWakeup: false,
+            wakeupEnqueued: false,
+          }
+        }
+        if (lockedRow.completionItemId) {
+          return {
+            updated: presentToolCallTask(lockedRow) ?? record,
+            reusedExistingWakeup: true,
+            wakeupEnqueued: false,
+          }
+        }
+
         let completionItemId: string | undefined
         if (actorMember?.id) {
           const created = await createConversationEvent({

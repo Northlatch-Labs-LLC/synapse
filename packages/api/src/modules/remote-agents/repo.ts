@@ -161,6 +161,7 @@ export async function loadMachineByApiKeyRepo(
       .selectFrom("remoteAgentMachines")
       .select(["id", "workspaceId", "trustStatus"])
       .where("apiKeyHash", "=", apiKeyHash)
+      .where("deletedAt", "is", null)
       .limit(1)
   )
   return result.rows[0] ?? null
@@ -1517,6 +1518,7 @@ export async function listRemoteAgentMachinesRepo(
         ) AS "bindingCount"
       FROM remote_agent_machines machine
       WHERE machine.workspace_id = $1
+        AND machine.deleted_at IS NULL
       ORDER BY machine.created_at DESC
     `,
     [workspaceId]
@@ -1536,6 +1538,7 @@ export async function getRemoteAgentMachineDetailRepo(
         .selectAll()
         .where("workspaceId", "=", params.workspaceId)
         .where("id", "=", params.machineId)
+        .where("deletedAt", "is", null)
         .limit(1)
     ),
     runBuilder(
@@ -1607,6 +1610,7 @@ export async function loadMachineIdForBindCheckRepo(
       .select("id")
       .where("workspaceId", "=", params.workspaceId)
       .where("id", "=", params.machineId)
+      .where("deletedAt", "is", null)
       .limit(1)
   )
   return result.rows[0] ?? null

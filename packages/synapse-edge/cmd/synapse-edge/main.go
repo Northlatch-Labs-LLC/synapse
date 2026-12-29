@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,9 +14,26 @@ import (
 	"time"
 
 	"github.com/synapse/synapse-edge/proxy"
-	"github.com/synapse/synapse-edge/ssrf"
 	"github.com/synapse/synapse-edge/webhook"
 )
+
+// newInternalUpstreamTransport creates an HTTP transport for dialing the
+// configured internal upstream (e.g. http://api:3001 on a private/Docker
+// network). Outbound untrusted fetches must use ssrf.NewTransport instead.
+func newInternalUpstreamTransport() *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	return &http.Transport{
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+	}
+}
 
 func main() {
 	addr := envOr("SYNAPSE_EDGE_ADDR", ":8080")
@@ -27,8 +45,9 @@ func main() {
 
 	proxySrv, err := proxy.NewServer(proxy.Config{
 		Upstream:             upstreamURL,
+		EdgeToken:            os.Getenv("SYNAPSE_EDGE_TOKEN"),
 		SidecarToken:         os.Getenv("SYNAPSE_SIDECAR_TOKEN"),
-		Transport:            ssrf.NewTransport(ssrf.Config{}),
+		Transport:            newInternalUpstreamTransport(),
 		RateLimitRPS:         envFloat("SYNAPSE_RATE_LIMIT_RPS", 20),
 		RateLimitBurst:       envInt("SYNAPSE_RATE_LIMIT_BURST", 40),
 		MaxRequestBodyBytes:  envInt64("SYNAPSE_MAX_REQ_BYTES", 10<<20),
@@ -50,6 +69,9 @@ func main() {
 		Addr:              addr,
 		Handler:           rootMux,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

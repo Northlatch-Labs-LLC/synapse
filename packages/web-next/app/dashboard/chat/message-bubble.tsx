@@ -78,7 +78,7 @@ import {
 import type { ServerToolCall } from "@synapse/shared"
 import type { ConversationMember } from "@/stores/chat-store"
 import type { ChatTaskResolveInput, ChatTaskResolvePayload } from "@/lib/api"
-import { cn, resolveContentUrl } from "@/lib/utils"
+import { cn, resolveContentUrl, sanitizeExternalHttpUrl } from "@/lib/utils"
 import ChatAvatar from "./chat-avatar"
 import { getRuntimeDetail, getRuntimeLabel } from "./runtime-ui"
 import { ToolIcon } from "./tool-icon"
@@ -285,21 +285,37 @@ function CitationFooter({
         Sources
       </div>
       <div className="space-y-0.5">
-        {sources.map((s) => (
-          <a
-            key={s.num}
-            href={s.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group/src flex items-start gap-1.5 text-[10px] text-muted-foreground/60 transition-colors hover:text-primary"
-          >
-            <span className="w-3 shrink-0 text-right text-muted-foreground/40">
-              {s.num}.
-            </span>
-            <ExternalLink className="mt-0.5 h-2.5 w-2.5 shrink-0 opacity-0 transition-opacity group-hover/src:opacity-100" />
-            <span className="truncate">{s.title || s.url}</span>
-          </a>
-        ))}
+        {sources.map((s) => {
+          const safeUrl = sanitizeExternalHttpUrl(s.url)
+          if (!safeUrl) {
+            return (
+              <div
+                key={s.num}
+                className="flex items-start gap-1.5 text-[10px] text-muted-foreground/60"
+              >
+                <span className="w-3 shrink-0 text-right text-muted-foreground/40">
+                  {s.num}.
+                </span>
+                <span className="truncate">{s.title || s.url}</span>
+              </div>
+            )
+          }
+          return (
+            <a
+              key={s.num}
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group/src flex items-start gap-1.5 text-[10px] text-muted-foreground/60 transition-colors hover:text-primary"
+            >
+              <span className="w-3 shrink-0 text-right text-muted-foreground/40">
+                {s.num}.
+              </span>
+              <ExternalLink className="mt-0.5 h-2.5 w-2.5 shrink-0 opacity-0 transition-opacity group-hover/src:opacity-100" />
+              <span className="truncate">{s.title || safeUrl}</span>
+            </a>
+          )
+        })}
       </div>
     </div>
   )
@@ -2466,27 +2482,50 @@ function ServerToolCallDisplay({ calls }: { calls: ServerToolCall[] }) {
                 </div>
                 {links.length > 0 ? (
                   <div className="mt-1.5 space-y-1">
-                    {links.slice(0, 5).map((r, j) => (
-                      <a
-                        key={j}
-                        href={r.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group/link flex items-start gap-1.5 text-[10px] text-muted-foreground/60 transition-colors hover:text-primary"
-                      >
-                        <ExternalLink className="mt-0.5 h-2.5 w-2.5 shrink-0 opacity-0 transition-opacity group-hover/link:opacity-100" />
-                        <span className="truncate">
-                          <span className="text-foreground/60 group-hover/link:text-primary">
-                            {r.title || r.url}
-                          </span>
-                          {r.pageAge ? (
-                            <span className="ml-1 text-muted-foreground/40">
-                              · {r.pageAge}
-                            </span>
+                    {links.slice(0, 5).map((r, j) => {
+                      const safeUrl = sanitizeExternalHttpUrl(r.url)
+                      const content = (
+                        <>
+                          {safeUrl ? (
+                            <ExternalLink className="mt-0.5 h-2.5 w-2.5 shrink-0 opacity-0 transition-opacity group-hover/link:opacity-100" />
                           ) : null}
-                        </span>
-                      </a>
-                    ))}
+                          <span className="truncate">
+                            <span
+                              className={
+                                safeUrl
+                                  ? "text-foreground/60 group-hover/link:text-primary"
+                                  : "text-foreground/60"
+                              }
+                            >
+                              {r.title || r.url}
+                            </span>
+                            {r.pageAge ? (
+                              <span className="ml-1 text-muted-foreground/40">
+                                · {r.pageAge}
+                              </span>
+                            ) : null}
+                          </span>
+                        </>
+                      )
+                      return safeUrl ? (
+                        <a
+                          key={j}
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="group/link flex items-start gap-1.5 text-[10px] text-muted-foreground/60 transition-colors hover:text-primary"
+                        >
+                          {content}
+                        </a>
+                      ) : (
+                        <div
+                          key={j}
+                          className="flex items-start gap-1.5 text-[10px] text-muted-foreground/60"
+                        >
+                          {content}
+                        </div>
+                      )
+                    })}
                     {links.length > 5 ? (
                       <span className="ml-4 text-[10px] text-muted-foreground/40">
                         +{links.length - 5} more results
@@ -2494,16 +2533,19 @@ function ServerToolCallDisplay({ calls }: { calls: ServerToolCall[] }) {
                     ) : null}
                   </div>
                 ) : null}
-                {call.url && links.length === 0 ? (
-                  <a
-                    href={call.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-1 block truncate text-[10px] text-muted-foreground/60 transition-colors hover:text-primary"
-                  >
-                    {call.url}
-                  </a>
-                ) : null}
+                {(() => {
+                  const safeCallUrl = sanitizeExternalHttpUrl(call.url)
+                  return safeCallUrl && links.length === 0 ? (
+                    <a
+                      href={safeCallUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 block truncate text-[10px] text-muted-foreground/60 transition-colors hover:text-primary"
+                    >
+                      {safeCallUrl}
+                    </a>
+                  ) : null
+                })()}
               </div>
             )
           })}

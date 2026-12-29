@@ -94,7 +94,7 @@ export class DeviceSdk {
   async listDevices(workspaceId: string): Promise<DeviceListView> {
     const result = await this.request<{ data: unknown[] }>(
       "GET",
-      `/api/v1/workspaces/${workspaceId}/devices`
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices`
     )
     return DeviceListViewSchema.parse(result.data)
   }
@@ -105,7 +105,7 @@ export class DeviceSdk {
   ): Promise<DeviceDetailView> {
     const res = await this.request<{ data: unknown }>(
       "GET",
-      `/api/v1/workspaces/${workspaceId}/devices/${deviceId}`
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices/${encodeURIComponent(deviceId)}`
     )
     return DeviceDetailViewSchema.parse(res.data)
   }
@@ -113,7 +113,7 @@ export class DeviceSdk {
   async deleteDevice(workspaceId: string, deviceId: string): Promise<void> {
     await this.request<void>(
       "DELETE",
-      `/api/v1/workspaces/${workspaceId}/devices/${deviceId}`
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices/${encodeURIComponent(deviceId)}`
     )
   }
 
@@ -136,7 +136,7 @@ export class DeviceSdk {
     const { workspaceId, ...body } = parsed
     const res = await this.request<{ data: unknown }>(
       "POST",
-      `/api/v1/workspaces/${workspaceId}/devices/cloud`,
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices/cloud`,
       body
     )
     return CreateCloudDeviceResultViewSchema.parse(res.data)
@@ -150,7 +150,7 @@ export class DeviceSdk {
     const parsed = StartPairingInputSchema.parse(input)
     const res = await this.request<{ data: unknown }>(
       "POST",
-      `/api/v1/workspaces/${parsed.workspaceId}/devices/pairing-sessions`,
+      `/api/v1/workspaces/${encodeURIComponent(parsed.workspaceId)}/devices/pairing-sessions`,
       {
         mode: parsed.mode,
         title: parsed.title,
@@ -189,7 +189,7 @@ export class DeviceSdk {
     })
     const res = await this.request<{ data: unknown }>(
       "POST",
-      `/api/v1/workspaces/${workspaceId}/devices/${deviceId}/services`,
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices/${encodeURIComponent(deviceId)}/services`,
       {
         serviceKind: parsed.serviceKind,
         remoteAgentMachineId: parsed.remoteAgentMachineId,
@@ -205,7 +205,7 @@ export class DeviceSdk {
   ): Promise<void> {
     await this.request<void>(
       "DELETE",
-      `/api/v1/workspaces/${workspaceId}/devices/${deviceId}/services/${serviceId}`
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices/${encodeURIComponent(deviceId)}/services/${encodeURIComponent(serviceId)}`
     )
   }
 
@@ -227,7 +227,7 @@ export class DeviceSdk {
     const parsed = SetActiveRuntimeCapabilitiesInputSchema.parse(input)
     await this.request<void>(
       "POST",
-      `/api/v1/workspaces/${parsed.workspaceId}/devices/access-bindings`,
+      `/api/v1/workspaces/${encodeURIComponent(parsed.workspaceId)}/devices/access-bindings`,
       parsed
     )
   }

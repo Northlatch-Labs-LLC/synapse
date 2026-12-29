@@ -539,6 +539,17 @@ export function registerMemoryRoutes(app: FastifyInstance) {
         )
         if (!allowed) return
 
+        if (body.supersedesMemoryId) {
+          const supersedesAllowed = await requireMemoryPermission(
+            request,
+            reply,
+            body.supersedesMemoryId,
+            "edit",
+            "Not allowed to supersede this memory"
+          )
+          if (!supersedesAllowed) return
+        }
+
         const memory = await updateMemory(
           workspaceId,
           memoryId,

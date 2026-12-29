@@ -40,3 +40,21 @@ export function resolveContentUrl(sha256?: string | null) {
   if (!sha256) return undefined
   return resolveFileUrl(`/api/v1/content/${sha256}`)
 }
+
+export function sanitizeExternalHttpUrl(
+  url: string | null | undefined
+): string | null {
+  if (typeof url !== "string") return null
+  const trimmed = url.trim()
+  if (!trimmed) return null
+
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null
+    }
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}

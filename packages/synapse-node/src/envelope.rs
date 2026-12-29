@@ -11,7 +11,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -115,6 +115,7 @@ pub fn sign_envelope(
 pub struct InMemoryEnvelopeVerifier {
     replay_capacity: usize,
     replay: HashMap<String, DateTime<Utc>>,
+    replay_order: VecDeque<String>,
 }
 
 impl InMemoryEnvelopeVerifier {
@@ -122,6 +123,7 @@ impl InMemoryEnvelopeVerifier {
         Self {
             replay_capacity,
             replay: HashMap::new(),
+            replay_order: VecDeque::new(),
         }
     }
 
@@ -130,6 +132,16 @@ impl InMemoryEnvelopeVerifier {
             return;
         }
         self.replay.retain(|_, exp| *exp >= now);
+        while self.replay.len() > self.replay_capacity {
+            let Some(oldest) = self.replay_order.pop_front() else {
+                break;
+            };
+            self.replay.remove(&oldest);
+        }
+        if self.replay_order.len() > self.replay.len().saturating_mul(2) {
+            let replay = &self.replay;
+            self.replay_order.retain(|id| replay.contains_key(id));
+        }
     }
 
     /// Verify signature, expiry, replay resistance, and `input_hash` at `now`.
@@ -167,6 +179,7 @@ impl InMemoryEnvelopeVerifier {
         }
         self.replay
             .insert(envelope.attempt_id.clone(), expires_at);
+        self.replay_order.push_back(envelope.attempt_id.clone());
         self.gc(now);
 
         if actual_args_hash != envelope.input_hash {
@@ -294,5 +307,46 @@ mod tests {
             verifier.verify_at(&mismatch, "sha256:deadbeef", &keys, now),
             Err(EnvelopeError::InputHashMismatch)
         );
+    }
+
+    #[test]
+    fn evicts_oldest_unexpired_replay_entries_when_capacity_exceeded() {
+        let sk = test_signing_key();
+        let mut keys = HashMap::new();
+        keys.insert("kid-1".to_string(), sk.verifying_key());
+
+        let args = json!({"cmd": "ls"});
+        let args_hash = hash_arguments(&args);
+        let now = Utc::now();
+        let mut verifier = InMemoryEnvelopeVerifier::new(2);
+
+        let mut env1 = sample_envelope(&args, now + Duration::minutes(5));
+        env1.attempt_id = "attempt-1".into();
+        sign_envelope(&mut env1, &sk).unwrap();
+
+        let mut env2 = sample_envelope(&args, now + Duration::minutes(5));
+        env2.attempt_id = "attempt-2".into();
+        sign_envelope(&mut env2, &sk).unwrap();
+
+        let mut env3 = sample_envelope(&args, now + Duration::minutes(5));
+        env3.attempt_id = "attempt-3".into();
+        sign_envelope(&mut env3, &sk).unwrap();
+
+        assert_eq!(verifier.verify_at(&env1, &args_hash, &keys, now), Ok(()));
+        assert_eq!(verifier.verify_at(&env2, &args_hash, &keys, now), Ok(()));
+        assert_eq!(verifier.verify_at(&env3, &args_hash, &keys, now), Ok(()));
+
+        assert_eq!(verifier.replay.len(), 2);
+        // env2 and env3 are retained -> replay rejected
+        assert_eq!(
+            verifier.verify_at(&env2, &args_hash, &keys, now),
+            Err(EnvelopeError::ReplayDetected)
+        );
+        assert_eq!(
+            verifier.verify_at(&env3, &args_hash, &keys, now),
+            Err(EnvelopeError::ReplayDetected)
+        );
+        // env1 was evicted -> accepted again
+        assert_eq!(verifier.verify_at(&env1, &args_hash, &keys, now), Ok(()));
     }
 }

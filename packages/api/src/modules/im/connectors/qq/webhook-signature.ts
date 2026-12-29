@@ -86,6 +86,16 @@ export function signEd25519UrlVerification(input: {
   return sig.toString("hex")
 }
 
+const MAX_TIMESTAMP_SKEW_SECONDS = 300
+
+function isTimestampWithinSkew(timestamp: string): boolean {
+  if (!/^\d+$/.test(timestamp)) return false
+  const parsedSeconds = Number(timestamp)
+  if (!Number.isSafeInteger(parsedSeconds)) return false
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  return Math.abs(nowSeconds - parsedSeconds) <= MAX_TIMESTAMP_SKEW_SECONDS
+}
+
 /**
  * Verify the platform-issued signature over `signatureTimestamp + rawBody`.
  *
@@ -101,6 +111,7 @@ export function verifyEd25519BusinessEvent(input: {
   rawBody: string
 }): boolean {
   if (!input.signatureHex || !input.signatureTimestamp) return false
+  if (!isTimestampWithinSkew(input.signatureTimestamp)) return false
   let signature: Buffer
   try {
     signature = Buffer.from(input.signatureHex, "hex")

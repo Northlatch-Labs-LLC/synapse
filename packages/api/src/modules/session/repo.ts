@@ -346,6 +346,40 @@ export async function updateSessionStatus(
     .execute()
 }
 
+export async function transitionRunningSessionStatusIfNoPendingWakeups(
+  sessionId: UUID,
+  status: Extract<SessionStatus, "idle" | "blocked">,
+  extra?: { errorMessage?: string | null },
+  queryable: Executor = db
+): Promise<boolean> {
+  const result = await runBuilder(
+    queryable,
+    db
+      .updateTable("sessions")
+      .set({
+        status,
+        completedAt: null,
+        ...(extra?.errorMessage !== undefined
+          ? { errorMessage: extra.errorMessage }
+          : {}),
+      })
+      .where("id", "=", sessionId)
+      .where("status", "=", "running")
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom("sessionWakeups")
+              .select(sql.lit(1).as("one"))
+              .where("sessionId", "=", sessionId)
+              .where("status", "=", "pending")
+          )
+        )
+      )
+      .returning("id")
+  )
+  return result.rows.length > 0
+}
+
 export async function setSessionCollaborationValues(
   sessionId: UUID,
   values: SessionCollaborationPatch,

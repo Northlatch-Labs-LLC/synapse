@@ -54,6 +54,7 @@ import { toast } from "sonner"
 import { usePluginStore } from "@/stores/plugin-store"
 import { useWorkspace } from "@/app/dashboard/workspace-provider"
 import { api } from "@/lib/api"
+import { sanitizeExternalHttpUrl } from "@/lib/utils"
 import {
   createIntegrationEventSources,
   listIntegrationEventDefinitionOptions,
@@ -1024,19 +1025,20 @@ export default function InstallDialog({
         void refreshAuthField(field.key, session.id)
       }, 2000)
 
+      const safeChallengeUrl = sanitizeExternalHttpUrl(session.challenge?.url)
       if (
         session.challenge?.kind === PLUGIN_AUTH_CHALLENGE_KIND.REDIRECT &&
-        session.challenge.url
+        safeChallengeUrl
       ) {
         if (
           session.challenge.openMode === PLUGIN_AUTH_CHALLENGE_OPEN_MODE.REPLACE
         ) {
-          window.location.assign(session.challenge.url)
+          window.location.assign(safeChallengeUrl)
           return
         }
 
         const popup = window.open(
-          session.challenge.url,
+          safeChallengeUrl,
           `mcp-auth-${field.key}`,
           "width=720,height=820,noopener,noreferrer"
         )
@@ -1046,6 +1048,14 @@ export default function InstallDialog({
             [field.key]: "Popup blocked. Please allow popups and try again.",
           }))
         }
+      } else if (
+        session.challenge?.kind === PLUGIN_AUTH_CHALLENGE_KIND.REDIRECT &&
+        session.challenge.url
+      ) {
+        setFieldErrors((previous) => ({
+          ...previous,
+          [field.key]: "This auth flow returned an invalid redirect URL.",
+        }))
       } else if (
         session.challenge?.kind &&
         session.challenge.kind !== PLUGIN_AUTH_CHALLENGE_KIND.QR_CODE &&
@@ -1362,14 +1372,15 @@ export default function InstallDialog({
         </div>
       )
     }
-    if (
-      currentStep.action.kind === PLUGIN_INSTALL_ACTION_KIND.EXTERNAL_LINK &&
-      currentStep.action.url
-    ) {
+    const safeActionUrl =
+      currentStep.action.kind === PLUGIN_INSTALL_ACTION_KIND.EXTERNAL_LINK
+        ? sanitizeExternalHttpUrl(currentStep.action.url)
+        : null
+    if (safeActionUrl) {
       return (
         <div className="rounded-lg border border-gray-200 p-3 dark:border-white/10">
           <a
-            href={currentStep.action.url}
+            href={safeActionUrl}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-sm text-blue-500 hover:text-blue-400"
@@ -1633,10 +1644,12 @@ export default function InstallDialog({
         authState.sessionId.length > 0
       const scanUrl =
         authState?.challenge?.kind === PLUGIN_AUTH_CHALLENGE_KIND.QR_CODE
-          ? authState.challenge.qrUrl ||
-            challengeMetadata.scanUrl ||
-            authState.challenge.url
-          : undefined
+          ? sanitizeExternalHttpUrl(
+              authState.challenge.qrUrl ||
+                challengeMetadata.scanUrl ||
+                authState.challenge.url
+            )
+          : null
       const challengeExpiresAt = authState?.challenge?.expiresAt
       const challengeTitle = challengeMetadata.title || label
       const challengeActionLabel =
@@ -1824,17 +1837,22 @@ export default function InstallDialog({
                     </p>
                   ) : null}
                   <div className="flex flex-wrap items-center gap-2">
-                    {feishuScopeStatus.consoleUrl ? (
-                      <a
-                        href={feishuScopeStatus.consoleUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-500 dark:text-blue-300 dark:hover:text-blue-200"
-                      >
-                        Open Feishu scope console
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    ) : null}
+                    {(() => {
+                      const safeConsoleUrl = sanitizeExternalHttpUrl(
+                        feishuScopeStatus.consoleUrl
+                      )
+                      return safeConsoleUrl ? (
+                        <a
+                          href={safeConsoleUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-500 dark:text-blue-300 dark:hover:text-blue-200"
+                        >
+                          Open Feishu scope console
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      ) : null
+                    })()}
                     {feishuScopeStatus.enabledScopes.length > 0 ? (
                       <span className="text-xs text-current/70">
                         Enabled user scopes:{" "}
@@ -1932,22 +1950,25 @@ export default function InstallDialog({
               </p>
             ) : null}
           </div>
-          {currentStep.helpUrl ? (
-            <a
-              href={currentStep.helpUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-              {translate(
-                currentStep.helpTextI18n,
-                locale,
-                plugin.defaultLocale || "en"
-              ) || "Open setup guide"}
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          ) : null}
+          {(() => {
+            const safeHelpUrl = sanitizeExternalHttpUrl(currentStep.helpUrl)
+            return safeHelpUrl ? (
+              <a
+                href={safeHelpUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                {translate(
+                  currentStep.helpTextI18n,
+                  locale,
+                  plugin.defaultLocale || "en"
+                ) || "Open setup guide"}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            ) : null
+          })()}
         </div>
       ) : null}
 

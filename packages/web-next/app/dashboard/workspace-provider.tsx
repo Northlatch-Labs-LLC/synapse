@@ -5,7 +5,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useRef,
   useState,
   type ReactNode,
 } from "react"
@@ -29,6 +28,7 @@ interface WorkspaceContextType {
   setWorkspaceId: (id: string) => void
   refreshWorkspaces: () => Promise<void>
   loading: boolean
+  loadError: string | null
 }
 
 const WorkspaceContext = createContext<WorkspaceContextType>({
@@ -40,15 +40,8 @@ const WorkspaceContext = createContext<WorkspaceContextType>({
   setWorkspaceId: () => {},
   refreshWorkspaces: async () => {},
   loading: true,
+  loadError: null,
 })
-
-const MIN_INITIAL_WORKSPACE_LOADING_MS = 560
-
-function wait(ms: number) {
-  return new Promise<void>((resolve) => {
-    setTimeout(resolve, ms)
-  })
-}
 
 export function useWorkspace() {
   return useContext(WorkspaceContext)
@@ -63,14 +56,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([])
   const [needsOnboarding, setNeedsOnboarding] = useState(false)
   const [loading, setLoading] = useState(true)
-  const initialLoadPendingRef = useRef(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const clearWorkspaceQueries = useClearWorkspaceQueries()
 
   const loadWorkspaces = useCallback(async () => {
     setLoading(true)
-    const minimumDelay = initialLoadPendingRef.current
-      ? wait(MIN_INITIAL_WORKSPACE_LOADING_MS)
-      : Promise.resolve()
+    setLoadError(null)
 
     try {
       const list: WorkspaceInfo[] = await api.getWorkspaces()
@@ -99,9 +90,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       clientLog.error("Failed to load workspaces:", err)
+      setLoadError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Failed to load workspaces. Please try again."
+      )
     } finally {
-      await minimumDelay
-      initialLoadPendingRef.current = false
       setLoading(false)
     }
   }, [])
@@ -140,6 +134,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setWorkspaceId: handleSetWorkspaceId,
         refreshWorkspaces: loadWorkspaces,
         loading,
+        loadError,
       }}
     >
       {/* Connector metadata is workspace-scoped (capability flags
