@@ -996,6 +996,31 @@ services:
     profiles:
       - observability
 
+  # Optional SSRF-hardened reverse proxy & webhook gateway (Go).
+  # Opt-in via `--profile edge`.
+  synapse-edge:
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.synapse-edge
+    container_name: synapse-edge
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      SYNAPSE_EDGE_ADDR: ${SYNAPSE_EDGE_ADDR:-:8080}
+      SYNAPSE_EDGE_UPSTREAM: ${SYNAPSE_EDGE_UPSTREAM:-http://api:3001}
+      SYNAPSE_EDGE_TOKEN: ${SYNAPSE_EDGE_TOKEN:-}
+      SYNAPSE_SIDECAR_TOKEN: ${SYNAPSE_SIDECAR_TOKEN:-${SYNAPSE_EDGE_TOKEN:-}}
+      SYNAPSE_RATE_LIMIT_RPS: ${SYNAPSE_RATE_LIMIT_RPS:-20}
+      SYNAPSE_RATE_LIMIT_BURST: ${SYNAPSE_RATE_LIMIT_BURST:-40}
+      SYNAPSE_TRUST_PROXY_HEADERS: ${SYNAPSE_TRUST_PROXY_HEADERS:-1}
+      SYNAPSE_FEISHU_SECRET: ${SYNAPSE_FEISHU_SECRET:-}
+    ports:
+      - "127.0.0.1:${SYNAPSE_EDGE_PORT:-8080}:8080"
+    networks:
+      - default
+    profiles:
+      - edge
+
 volumes:
   # Fixed name so the docker sandbox provider's `--mount src=...` resolves the
   # volume regardless of the compose project prefix.

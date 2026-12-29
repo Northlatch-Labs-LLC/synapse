@@ -1,0 +1,21 @@
+# Multi-stage Rust build for packages/synapse-node (device-runtime CLI & security primitives).
+# Build context is the monorepo root:
+#   docker build -f infrastructure/Dockerfile.synapse-node -t synapse-node:latest .
+
+FROM rust:1-bookworm AS builder
+WORKDIR /build
+
+COPY packages/synapse-node/Cargo.toml packages/synapse-node/Cargo.lock ./packages/synapse-node/
+COPY packages/synapse-node/src/ ./packages/synapse-node/src/
+
+RUN cd packages/synapse-node && cargo build --release --locked
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /build/packages/synapse-node/target/release/synapse-node /usr/local/bin/synapse-node
+
+ENTRYPOINT ["/usr/local/bin/synapse-node"]
+CMD ["--help"]

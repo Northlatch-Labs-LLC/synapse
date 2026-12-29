@@ -66,20 +66,15 @@ import { createLogger } from "@/lib/client-logger"
 
 const clientLog = createLogger("web.components.app-sidebar")
 
-const mainItems = [
+const workspaceItems = [
   { href: "/dashboard", label: "Home", icon: House },
   { href: "/dashboard/chat", label: "Chat", icon: MessageSquare },
   { href: "/dashboard/inbox", label: "Inbox", icon: Inbox },
-  { href: "/dashboard/contacts", label: "Contacts", icon: ContactRound },
-  {
-    href: "/dashboard/remote-agents",
-    label: "Remote Agents",
-    icon: SquareTerminal,
-  },
+  { href: "/dashboard/memories", label: "Memories", icon: Brain },
 ]
 
-const knowledgeItems = [
-  { href: "/dashboard/memories", label: "Memories", icon: Brain },
+const teamAndSkillsItems = [
+  { href: "/dashboard/contacts", label: "Contacts", icon: ContactRound },
   { href: "/dashboard/skills", label: "Skills", icon: ScrollText },
   { href: "/dashboard/plugins", label: "Plugins", icon: Puzzle },
 ]
@@ -89,9 +84,18 @@ const automationItems = [
   { href: "/dashboard/triggers", label: "Triggers", icon: Clock3 },
 ]
 
+const nodesAndChannelsItems = [
+  {
+    href: "/dashboard/remote-agents",
+    label: "Remote Agents",
+    icon: SquareTerminal,
+  },
+  { href: "/dashboard/im", label: "IM Channels", icon: Link2 },
+]
+
 const modelItems = [
-  { href: "/settings/models", label: "Groups", icon: Cpu },
-  { href: "/settings/models/actors", label: "Actors", icon: Bot },
+  { href: "/settings/models", label: "Model Groups", icon: Cpu },
+  { href: "/settings/models/actors", label: "Model Actors", icon: Bot },
 ]
 
 const accessItems = [
@@ -103,7 +107,7 @@ const accessItems = [
   },
 ]
 
-// Platform-admin section: only rendered when the platform navigation grants
+// Platform-admin items: only rendered when the platform navigation grants
 // the user access (canAccessPlatformUsers = platform.manage).
 const platformItems = [
   { href: "/dashboard/users", label: "Users", icon: Users },
@@ -165,6 +169,10 @@ function isItemActive(pathname: string, href: string) {
 
   if (href === "/dashboard/inbox") {
     return pathname === href || pathname.startsWith("/dashboard/inbox/")
+  }
+
+  if (href === "/dashboard/im") {
+    return pathname === href || pathname.startsWith("/dashboard/im/")
   }
 
   return pathname === href
@@ -501,6 +509,15 @@ export function AppSidebar({
     return platformItems
   }, [platformNavigation.canAccessPlatformUsers])
 
+  const visibleSettingsItems = React.useMemo(
+    () => [
+      ...visibleModelItems,
+      ...visibleAccessItems,
+      ...visiblePlatformItems,
+    ],
+    [visibleModelItems, visibleAccessItems, visiblePlatformItems]
+  )
+
   return (
     <Sidebar collapsible="offcanvas" variant="inset" {...props}>
       <SidebarHeader>
@@ -515,33 +532,29 @@ export function AppSidebar({
 
       <SidebarContent>
         <NavSection
-          items={mainItems}
+          label="Workspace"
+          items={workspaceItems}
           pathname={pathname}
           unreadCount={unreadCount}
         />
         <NavSection
-          label="Workspace"
-          items={knowledgeItems}
+          label="Team & Skills"
+          items={teamAndSkillsItems}
           pathname={pathname}
         />
         <NavSection
-          label="Automation"
+          label="Automations"
           items={visibleAutomationItems}
           pathname={pathname}
         />
         <NavSection
-          label="Models"
-          items={visibleModelItems}
+          label="Nodes & Channels"
+          items={nodesAndChannelsItems}
           pathname={pathname}
         />
         <NavSection
-          label="Access"
-          items={visibleAccessItems}
-          pathname={pathname}
-        />
-        <NavSection
-          label="Platform"
-          items={visiblePlatformItems}
+          label="Settings"
+          items={visibleSettingsItems}
           pathname={pathname}
         />
       </SidebarContent>

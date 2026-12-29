@@ -1,0 +1,22 @@
+# Multi-stage Go build for packages/synapse-edge (SSRF-hardened reverse proxy & webhook gateway).
+# Build context is the monorepo root:
+#   docker build -f infrastructure/Dockerfile.synapse-edge -t synapse-edge:latest .
+
+FROM golang:1.22-bookworm AS builder
+WORKDIR /src
+
+ENV CGO_ENABLED=0 \
+    GOOS=linux
+
+COPY packages/synapse-edge/ ./
+RUN go build -trimpath -ldflags="-s -w" -o /out/synapse-edge ./cmd/synapse-edge
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /out/synapse-edge /usr/local/bin/synapse-edge
+
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/synapse-edge"]
