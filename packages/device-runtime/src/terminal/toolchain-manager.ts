@@ -39,6 +39,7 @@ import type {
 import {
   bundleRootDir,
   downloadAndExtractEntry,
+  extractTarGzBuffer,
   isHealthyCache,
   isUsableDownloadUrl,
   PLATFORM_KEYS,
@@ -362,10 +363,6 @@ async function extractAndVerifyStream({
   // archive locator (used by tests) still works.
   const { createHash } = await import("node:crypto")
   const { mkdirSync, rmSync, writeFileSync } = await import("node:fs")
-  const { Readable, pipeline } = await import("node:stream")
-  const { promisify } = await import("node:util")
-  const pipelineP = promisify(pipeline)
-  const { x: tarExtract } = await import("tar")
   const pathMod = platform === "win32" ? win32 : posix
 
   rmSync(rootDir, { recursive: true, force: true })
@@ -391,10 +388,7 @@ async function extractAndVerifyStream({
   }
 
   const archiveBuf = Buffer.concat(chunks)
-  await pipelineP(
-    Readable.from(archiveBuf),
-    tarExtract({ cwd: rootDir, strip: entry.stripComponents })
-  )
+  await extractTarGzBuffer(archiveBuf, rootDir, entry.stripComponents)
   writeFileSync(pathMod.join(rootDir, ".synapse-toolchain-ok"), actualSha)
 }
 

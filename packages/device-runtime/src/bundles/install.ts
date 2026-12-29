@@ -18,13 +18,14 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname as dirnameOf, join } from "node:path"
 import { pipeline } from "node:stream/promises"
-import { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 
 import { x as tarExtract } from "tar"
@@ -574,15 +575,11 @@ export async function downloadAndExtractEntry(
   rmSync(opts.rootDir, { recursive: true, force: true })
   mkdirSync(opts.rootDir, { recursive: true })
   if (opts.entry.archiveFormat === "tar.gz") {
-    await new Promise<void>((resolve, reject) => {
-      Readable.from(buf as Buffer)
-        .pipe(
-          tarExtract({ cwd: opts.rootDir, strip: opts.entry.stripComponents })
-        )
-        .on("end", () => resolve())
-        .on("finish", () => resolve())
-        .on("error", reject)
-    })
+    await extractTarGzBuffer(
+      buf as Buffer,
+      opts.rootDir,
+      opts.entry.stripComponents
+    )
   } else if (opts.entry.archiveFormat === "zip") {
     await extractZip({
       buffer: buf as Buffer,
@@ -605,6 +602,21 @@ export async function downloadAndExtractEntry(
   // prep (Linux operator → win32 target) write the marker successfully.
   writeFileSync(join(opts.rootDir, COMPLETION_MARKER), hash)
   return buf.byteLength
+}
+
+export async function extractTarGzBuffer(
+  buf: Buffer,
+  rootDir: string,
+  strip: number
+): Promise<void> {
+  const tmpDir = mkdtempSync(join(tmpdir(), "synapse-tar-"))
+  const tmpArchive = join(tmpDir, "archive.tar.gz")
+  try {
+    writeFileSync(tmpArchive, buf)
+    await tarExtract({ file: tmpArchive, cwd: rootDir, strip })
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
 }
 
 /**
