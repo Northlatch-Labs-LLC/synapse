@@ -1,5 +1,6 @@
 import { textBlocks, ToolDefinition } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import {
   normalizeZhipuTransportError,
@@ -103,7 +104,7 @@ export const readerFeature: SubFeature = {
       body.return_format = input.returnFormat
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/reader`, {
+      const response = await safeOutboundFetch(`${ZHIPU_API_BASE}/reader`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

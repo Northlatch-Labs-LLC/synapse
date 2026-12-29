@@ -18,6 +18,7 @@ rather than reporting healthy-but-500ing).
 import asyncio
 import base64
 import binascii
+import hmac
 import logging
 import os
 import sys
@@ -88,6 +89,30 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="synapse-ppocr", lifespan=lifespan)
+
+
+class _SidecarTokenMiddleware:
+    """Enforce ``X-Synapse-Sidecar-Token`` when ``SYNAPSE_SIDECAR_TOKEN`` is set."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope.get("path", "") not in ("/healthz", "/health"):
+            expected = os.environ.get("SYNAPSE_SIDECAR_TOKEN", "")
+            if expected:
+                headers = dict(scope.get("headers") or [])
+                provided = headers.get(b"x-synapse-sidecar-token", b"")
+                if not provided or not hmac.compare_digest(
+                    provided, expected.encode("utf-8")
+                ):
+                    resp = JSONResponse({"error": "unauthorized"}, status_code=401)
+                    await resp(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_SidecarTokenMiddleware)
 tracing.setup_tracing("ppocr")
 tracing.instrument_app(app)
 
@@ -182,6 +207,6 @@ if __name__ == "__main__":
 
     uvicorn.run(
         app,
-        host=os.environ.get("PPOCR_HOST", "0.0.0.0"),
+        host=os.environ.get("PPOCR_HOST", "127.0.0.1"),
         port=int(os.environ.get("PPOCR_PORT", "8770")),
     )

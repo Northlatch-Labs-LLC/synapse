@@ -5,6 +5,7 @@ import {
 } from "./features.js"
 import { nowIsoInstant } from "@synapse/shared/datetime"
 import { parseJsonObject } from "@synapse/shared"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 
 type JsonObject = Record<string, unknown>
 type RequestBody =
@@ -204,7 +205,7 @@ async function requestTenantAccessToken(input: {
   const endpoint = `${
     input.openBaseUrl || resolveFeishuOpenBaseUrl(input.brand)
   }/open-apis/auth/v3/tenant_access_token/internal`
-  const response = await fetch(endpoint, {
+  const response = await safeOutboundFetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -283,7 +284,7 @@ export async function inspectFeishuAppScopeStatus(input: {
     const endpoint = `${
       input.openBaseUrl || resolveFeishuOpenBaseUrl(input.brand)
     }/open-apis/application/v6/applications/${encodeURIComponent(input.appId)}?lang=zh_cn`
-    const response = await fetch(endpoint, {
+    const response = await safeOutboundFetch(endpoint, {
       headers: {
         Authorization: `Bearer ${tenantAccessToken}`,
         Accept: "application/json",
@@ -406,7 +407,7 @@ export class FeishuApiClient {
       }
     }
 
-    const response = await fetch(url, {
+    const response = await safeOutboundFetch(url, {
       method: input.method || "GET",
       headers,
       body,
@@ -446,7 +447,7 @@ export class FeishuApiClient {
     const headers = new Headers(input.headers || {})
     headers.set("Authorization", `Bearer ${this.accessToken}`)
 
-    const response = await fetch(url, {
+    const response = await safeOutboundFetch(url, {
       method: input.method || "GET",
       headers,
       body: input.body,

@@ -25,6 +25,7 @@
 
 import { DINGTALK_DEVICE_FLOW_STATUS } from "@synapse/shared"
 import type { DingtalkDeviceFlowStatus } from "@synapse/shared/types"
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
 import { parseDingtalkProviderResponseText } from "./response-codec.js"
 
 export class RegistrationBusinessError extends Error {
@@ -94,7 +95,8 @@ interface OpenclawApiResponse {
 async function postOpenclaw<T extends OpenclawApiResponse>(
   path: string,
   body: Record<string, unknown>,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = (url, init) =>
+    safeOutboundFetch(url as string | URL, init)
 ): Promise<T> {
   let resp: Response
   try {
@@ -168,7 +170,9 @@ export interface OpenclawProviderOptions {
 export function createOpenclawProvider(
   options: OpenclawProviderOptions = {}
 ): RegistrationProvider {
-  const fetchImpl = options.fetch ?? fetch
+  const fetchImpl: typeof fetch =
+    options.fetch ??
+    ((url, init) => safeOutboundFetch(url as string | URL, init))
   return {
     kind: "openclaw",
     async init() {

@@ -10,10 +10,10 @@
 | root | 20 |
 | junction | 8 |
 | child | 34 |
-| append-only | 37 |
+| append-only | 38 |
 | ephemeral | 40 |
 | reference | 13 |
-| **total** | **152** |
+| **total** | **153** |
 
 ## Soft-delete roots (deleted_at) — 20
 

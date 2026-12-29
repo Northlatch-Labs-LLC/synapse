@@ -1,5 +1,6 @@
 import { textBlocks, ToolDefinition } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import {
   fileRefProperty,
@@ -285,7 +286,7 @@ async function callGLM4V(
   }
 
   try {
-    const response = await fetch(ZHIPU_CHAT_ENDPOINT, {
+    const response = await safeOutboundFetch(ZHIPU_CHAT_ENDPOINT, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

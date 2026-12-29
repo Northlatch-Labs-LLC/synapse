@@ -1,5 +1,6 @@
 import { textBlocks, ToolDefinition } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import {
   fileRefProperty,
@@ -114,18 +115,21 @@ export const moderationFeature: SubFeature = {
       | ModerationInputBlock[] = resolveModerationInput()
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/moderations`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: DEFAULT_MODEL,
-          input: moderationInput,
-        }),
-        signal: AbortSignal.timeout(60000),
-      })
+      const response = await safeOutboundFetch(
+        `${ZHIPU_API_BASE}/moderations`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: DEFAULT_MODEL,
+            input: moderationInput,
+          }),
+          signal: AbortSignal.timeout(60000),
+        }
+      )
 
       if (!response.ok) {
         await throwZhipuApiError("内容安全 API", response)

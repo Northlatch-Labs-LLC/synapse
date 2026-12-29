@@ -25,10 +25,8 @@ import {
   encrypt,
 } from "../../infrastructure/crypto/index.js"
 import { parseInstantString } from "../../infrastructure/datetime.js"
-import {
-  assertPublicHost,
-  ssrfSafeDispatcher,
-} from "../../infrastructure/storage/ssrf.js"
+import { safeOutboundFetch } from "../../infrastructure/http/safe-outbound-fetch.js"
+import { assertPublicHost } from "../../infrastructure/storage/ssrf.js"
 import {
   defaultPluginConnectionRunner,
   findPluginAuthConnectionRow,
@@ -149,12 +147,10 @@ async function ssrfSafeFetch(
       err instanceof Error ? err.message : "Blocked non-public URL"
     )
   }
-  const dispatcher = ssrfSafeDispatcher(false)
-  return fetch(url, {
+  return safeOutboundFetch(url, {
     ...init,
-    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
-    dispatcher,
-  } as RequestInit & { dispatcher: typeof dispatcher })
+    timeoutMs,
+  })
 }
 
 // Business JSON decode → shared parseJsonObject (object-only, array-reject). r6 P1-8.

@@ -25,6 +25,7 @@
  * overlap window.
  */
 
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
 import {
   QQ_API_BASE,
   QQ_DEFAULT_TOKEN_TTL_SECONDS,
@@ -84,14 +85,14 @@ export async function getAccessToken(creds: QqCredentials): Promise<string> {
 async function fetchAccessToken(
   creds: QqCredentials
 ): Promise<AccessTokenEntry> {
-  const res = await fetch(QQ_TOKEN_URL, {
+  const res = await safeOutboundFetch(QQ_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       appId: creds.appId,
       clientSecret: creds.clientSecret,
     }),
-    signal: AbortSignal.timeout(TOKEN_FETCH_TIMEOUT_MS),
+    timeoutMs: TOKEN_FETCH_TIMEOUT_MS,
   })
   if (!res.ok) {
     throw new Error(
@@ -160,10 +161,10 @@ export async function qqApiFetch(
     "User-Agent": "Synapse-IM-QQ/0.1",
     ...(init.headers ?? {}),
   }
-  return await fetch(url, {
+  return await safeOutboundFetch(url, {
     ...init,
     headers,
-    signal: AbortSignal.timeout(init.timeoutMs ?? DEFAULT_API_TIMEOUT_MS),
+    timeoutMs: init.timeoutMs ?? DEFAULT_API_TIMEOUT_MS,
   })
 }
 

@@ -5,9 +5,11 @@ import base64
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 import zipfile
@@ -68,12 +70,17 @@ class LiteSidecarsTest(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
 
-    def _post(self, port: int, path: str, body: dict) -> tuple[int, dict]:
+    def _post(
+        self, port: int, path: str, body: dict, headers: dict[str, str] | None = None
+    ) -> tuple[int, dict]:
         data = json.dumps(body).encode("utf-8")
+        req_headers = {"Content-Type": "application/json"}
+        if headers:
+            req_headers.update(headers)
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}{path}",
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers=req_headers,
             method="POST",
         )
         try:
@@ -218,6 +225,51 @@ class LiteSidecarsTest(unittest.TestCase):
             self.assertEqual(code, 413)
         finally:
             sidecars.MAX_DOC_BYTES = old_limit
+
+    def test_default_bind_host_is_loopback(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            for key in ("SIDECAR_HOST", "TESSERACT_HOST", "DOCEXTRACT_HOST"):
+                os.environ.pop(key, None)
+            servers = sidecars.create_servers(ocr_port=0, doc_port=0)
+            try:
+                for _name, srv in servers:
+                    self.assertEqual(srv.server_address[0], "127.0.0.1")
+            finally:
+                for _name, srv in servers:
+                    srv.server_close()
+
+    def test_sidecar_token_enforcement(self) -> None:
+        raw = base64.b64encode(b"token-protected").decode("ascii")
+        extract_body = {"content_base64": raw, "mime_type": "text/plain", "filename": "a.txt"}
+
+        with mock.patch.dict(os.environ, {"SYNAPSE_SIDECAR_TOKEN": "s3cr3t-tok"}):
+            # Health endpoints stay accessible without token.
+            for name in ("ocr", "docextract"):
+                code, _ = self._get(self.ports[name], "/healthz")
+                self.assertEqual(code, 200)
+                code, _ = self._get(self.ports[name], "/health")
+                self.assertEqual(code, 200)
+
+            # Missing token -> 401 on both OCR and DocExtract.
+            code, _ = self._post(self.ports["ocr"], "/ocr", {})
+            self.assertEqual(code, 401)
+            code, _ = self._post(self.ports["docextract"], "/extract", extract_body)
+            self.assertEqual(code, 401)
+
+            # Wrong token -> 401 on both OCR and DocExtract.
+            bad_hdr = {"X-Synapse-Sidecar-Token": "wrong-tok"}
+            code, _ = self._post(self.ports["ocr"], "/ocr", {}, headers=bad_hdr)
+            self.assertEqual(code, 401)
+            code, _ = self._post(self.ports["docextract"], "/extract", extract_body, headers=bad_hdr)
+            self.assertEqual(code, 401)
+
+            # Valid token -> passes auth (200 on DocExtract, 400 validation on empty OCR body).
+            ok_hdr = {"X-Synapse-Sidecar-Token": "s3cr3t-tok"}
+            code, body = self._post(self.ports["docextract"], "/extract", extract_body, headers=ok_hdr)
+            self.assertEqual(code, 200)
+            self.assertEqual(body["text"], "token-protected")
+            code, _ = self._post(self.ports["ocr"], "/ocr", {}, headers=ok_hdr)
+            self.assertEqual(code, 400)
 
 
 if __name__ == "__main__":

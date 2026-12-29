@@ -6140,6 +6140,13 @@ CREATE TABLE workspace_subscriptions (
 CREATE INDEX idx_workspace_subscriptions_customer ON workspace_subscriptions(stripe_customer_id)
   WHERE stripe_customer_id IS NOT NULL;
 
+-- Durable Stripe webhook event deduplication across restarts and workers.
+CREATE TABLE stripe_webhook_events (
+  event_id VARCHAR(255) PRIMARY KEY,
+  event_type VARCHAR(128) NOT NULL,
+  processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 7) `updated_at` is database-owned. Application code may still set it
 --    redundantly, but correctness must not depend on every write path
 --    remembering to do so. Install one generic trigger on every public base

@@ -10,6 +10,7 @@
 //   regress every scanned PDF from succeeded to failed. Do not.
 
 import { parseJsonObject } from "@synapse/shared"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import { normalizeDocumentText } from "../normalize.js"
 import { requireBytes } from "../types.js"
 import type {
@@ -87,7 +88,7 @@ export function buildSidecarDocumentProvider(
     }
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await safeOutboundFetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -96,7 +97,8 @@ export function buildSidecarDocumentProvider(
           filename: req.filename,
           ...opts.extraBody?.(),
         }),
-        signal: AbortSignal.timeout(opts.getTimeoutMs()),
+        timeoutMs: opts.getTimeoutMs(),
+        allowPrivate: true,
       })
 
       // 503 = the sidecar's bounded pool is saturated OR the engine (Tika JVM) is

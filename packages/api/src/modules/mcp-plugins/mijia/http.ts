@@ -1,5 +1,6 @@
 import { parseJsonObject } from "@synapse/shared"
 import { z } from "zod"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import type { JsonObject } from "./types.js"
 
 export class MijiaTimeoutError extends Error {
@@ -89,8 +90,9 @@ export async function fetchWithTimeout(
   signal?.addEventListener("abort", abortListener, { once: true })
 
   try {
-    return await fetch(input, {
+    return await safeOutboundFetch(input, {
       ...requestInit,
+      timeoutMs,
       signal: controller.signal,
     })
   } catch (error) {

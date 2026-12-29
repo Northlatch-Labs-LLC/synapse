@@ -7,6 +7,7 @@ import {
 import type { SubFeature } from "./types.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import { saveFromUrl } from "../../../../../infrastructure/storage/file-io.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import {
   fileRefProperty,
   pluginOutputFileRef,
@@ -105,15 +106,18 @@ export const layoutParsingFeature: SubFeature = {
       body.user_id = userId
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/layout_parsing`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(180000),
-      })
+      const response = await safeOutboundFetch(
+        `${ZHIPU_API_BASE}/layout_parsing`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(180000),
+        }
+      )
 
       if (!response.ok) {
         await throwZhipuApiError("版面解析 API", response)

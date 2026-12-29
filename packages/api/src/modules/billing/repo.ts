@@ -1,5 +1,9 @@
 import { sql } from "kysely"
-import { db, type Executor } from "../../infrastructure/database/kysely.js"
+import {
+  db,
+  withDbTransaction,
+  type Executor,
+} from "../../infrastructure/database/kysely.js"
 import type {
   BillingPlanId,
   BillingSubscriptionStatus,
@@ -24,9 +28,10 @@ export interface WorkspaceSubscriptionRow {
 }
 
 export async function selectSubscription(
-  workspaceId: string
+  workspaceId: string,
+  executor: Executor = db
 ): Promise<WorkspaceSubscriptionRow | undefined> {
-  const row = await db
+  const row = await executor
     .selectFrom("workspaceSubscriptions")
     .selectAll()
     .where("workspaceId", "=", workspaceId)
@@ -53,9 +58,10 @@ export async function upsertSubscription(
   > & {
     currentPeriodStart: Date | null
     currentPeriodEnd: Date | null
-  }
+  },
+  executor: Executor = db
 ): Promise<void> {
-  await db
+  await executor
     .insertInto("workspaceSubscriptions")
     .values({
       workspaceId: input.workspaceId,
@@ -160,6 +166,34 @@ export async function countActiveMembersOn(
       AND status = 'active'
   `.execute(executor)
   return Number(result.rows[0]?.members ?? 0)
+}
+
+export async function withBillingTransaction<T>(
+  fn: (trx: Executor) => Promise<T>
+): Promise<T> {
+  return withDbTransaction(fn)
+}
+
+/**
+ * Atomically claim a Stripe webhook event ID for processing.
+ * Returns true if this caller inserted the row (first time seeing eventId),
+ * false if the eventId was already recorded (duplicate).
+ */
+export async function claimStripeWebhookEvent(
+  eventId: string,
+  eventType: string,
+  executor: Executor = db
+): Promise<boolean> {
+  const inserted = await executor
+    .insertInto("stripeWebhookEvents")
+    .values({
+      eventId,
+      eventType,
+    })
+    .onConflict((oc) => oc.column("eventId").doNothing())
+    .returning("eventId")
+    .executeTakeFirst()
+  return Boolean(inserted?.eventId)
 }
 
 /**

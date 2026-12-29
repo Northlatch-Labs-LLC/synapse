@@ -22,6 +22,7 @@
  *     oToMessages/batchSend). sessionWebhook cannot carry media.
  */
 
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
 import { readDingtalkProviderResponse } from "./response-codec.js"
 
 const MESSAGE_FILES_DOWNLOAD_URL =
@@ -63,7 +64,9 @@ export interface DownloadDingtalkMessageFileInput {
 export async function downloadDingtalkMessageFile(
   input: DownloadDingtalkMessageFileInput
 ): Promise<{ buffer: Buffer; mime?: string }> {
-  const fetchImpl = input.fetchImpl ?? fetch
+  const fetchImpl: typeof fetch =
+    input.fetchImpl ??
+    ((url, init) => safeOutboundFetch(url as string | URL, init))
   const maxBytes = input.maxBytes ?? MAX_DOWNLOAD_BYTES
 
   // Step 1: downloadCode → temporary signed downloadUrl.
@@ -170,7 +173,9 @@ export interface UploadDingtalkMediaInput {
 export async function uploadDingtalkMedia(
   input: UploadDingtalkMediaInput
 ): Promise<string> {
-  const fetchImpl = input.fetchImpl ?? fetch
+  const fetchImpl: typeof fetch =
+    input.fetchImpl ??
+    ((url, init) => safeOutboundFetch(url as string | URL, init))
   const maxBytes = input.maxBytes ?? MAX_UPLOAD_BYTES
   if (input.buffer.length === 0) {
     throw new Error("dingtalk media upload: empty buffer")

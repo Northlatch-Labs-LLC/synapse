@@ -8,6 +8,7 @@
  */
 import { textBlocks, ToolDefinition } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import {
   fileRefProperty,
@@ -101,15 +102,18 @@ export const sttFeature: SubFeature = {
     body.stream = false
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/audio/transcriptions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120000),
-      })
+      const response = await safeOutboundFetch(
+        `${ZHIPU_API_BASE}/audio/transcriptions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(120000),
+        }
+      )
 
       if (!response.ok) {
         await throwZhipuApiError("语音转文本 API", response)

@@ -24,6 +24,7 @@ connection.
 """
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -33,6 +34,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 
 from pipeline import MODEL_LABEL, StreamSession, pcm_s16le_to_float32
 
@@ -93,6 +95,37 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="synapse-sherpa-asr-streaming", lifespan=lifespan)
+
+
+class _SidecarTokenMiddleware:
+    """Enforce ``X-Synapse-Sidecar-Token`` when ``SYNAPSE_SIDECAR_TOKEN`` is set."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            path = scope.get("path", "")
+            if path not in ("/healthz", "/health"):
+                expected = os.environ.get("SYNAPSE_SIDECAR_TOKEN", "")
+                if expected:
+                    headers = dict(scope.get("headers") or [])
+                    provided = headers.get(b"x-synapse-sidecar-token", b"")
+                    if not provided or not hmac.compare_digest(
+                        provided, expected.encode("utf-8")
+                    ):
+                        if scope["type"] == "http":
+                            resp = JSONResponse(
+                                {"error": "unauthorized"}, status_code=401
+                            )
+                            await resp(scope, receive, send)
+                            return
+                        await send({"type": "websocket.close", "code": 4401})
+                        return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_SidecarTokenMiddleware)
 # exclude_spans=["receive","send"] makes one WS connection exactly ONE SERVER
 # span (== one dictation session), parented on the handshake traceparent the
 # api's HttpInstrumentation injects into the upgrade request (§4.E change 4).
@@ -242,6 +275,6 @@ if __name__ == "__main__":
 
     uvicorn.run(
         app,
-        host=os.environ.get("SHERPA_STREAM_HOST", "0.0.0.0"),
+        host=os.environ.get("SHERPA_STREAM_HOST", "127.0.0.1"),
         port=int(os.environ.get("SHERPA_STREAM_PORT", "8774")),
     )

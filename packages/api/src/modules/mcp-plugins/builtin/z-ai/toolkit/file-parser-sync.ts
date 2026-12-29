@@ -5,6 +5,7 @@ import {
   ToolDefinition,
 } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import {
   saveFromUrl,
@@ -152,14 +153,17 @@ export const fileParserSyncFeature: SubFeature = {
     form.append("file_type", fileType)
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/files/parser/sync`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: form,
-        signal: AbortSignal.timeout(180000),
-      })
+      const response = await safeOutboundFetch(
+        `${ZHIPU_API_BASE}/files/parser/sync`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: form,
+          signal: AbortSignal.timeout(180000),
+        }
+      )
 
       if (!response.ok) {
         await throwZhipuApiError("文件解析(同步) API", response)

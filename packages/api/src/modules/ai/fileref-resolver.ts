@@ -3,7 +3,11 @@
  * from model output text into CanonicalContentBlock[].
  */
 import { textBlock, type CanonicalContentBlock } from "@synapse/shared"
-import { getFileRecord, toCanonicalFileRefBlock } from "../files/service.js"
+import {
+  getFileRecord,
+  getWorkspaceFileDetail,
+  toCanonicalFileRefBlock,
+} from "../files/service.js"
 
 export type FileRefSegment =
   | { type: "text"; text: string }
@@ -47,11 +51,10 @@ export async function resolveFileRefSegments(
     }
 
     // Look up file record in DB
-    const file = await getFileRecord(seg.fileId)
-    if (
-      file &&
-      (!options?.workspaceId || file.workspaceId === options.workspaceId)
-    ) {
+    const file = options?.workspaceId
+      ? await getWorkspaceFileDetail(seg.fileId, options.workspaceId)
+      : await getFileRecord(seg.fileId)
+    if (file) {
       blocks.push(toCanonicalFileRefBlock(file))
     } else {
       blocks.push(textBlock(`[File not found: ${seg.fileId}]`))

@@ -17,6 +17,7 @@ import type {
 } from "@synapse/shared"
 import { config } from "../../config/index.js"
 import { decryptSensitiveFields } from "../../infrastructure/crypto/index.js"
+import { safeOutboundFetch } from "../../infrastructure/http/safe-outbound-fetch.js"
 import {
   selectIntegrationInstallationRow,
   type IntegrationInstallationRow,
@@ -290,7 +291,7 @@ async function githubRequest<T extends Record<string, unknown>>(
   path: string,
   init?: RequestInit
 ): Promise<T> {
-  const response = await fetch(
+  const response = await safeOutboundFetch(
     joinUrl(githubApiBaseUrl(installation.configData), path),
     {
       ...init,
@@ -325,7 +326,7 @@ async function gitlabRequest<T extends Record<string, unknown>>(
   path: string,
   init?: RequestInit
 ): Promise<T> {
-  const response = await fetch(
+  const response = await safeOutboundFetch(
     joinUrl(
       trimTrailingSlash(gitlabBaseUrl(installation.configData)),
       `/api/v4${path}`

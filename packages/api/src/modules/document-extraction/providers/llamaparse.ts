@@ -15,6 +15,7 @@
 
 import { parseJsonObject } from "@synapse/shared"
 import { config } from "../../../config/index.js"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import { createLogger } from "../../../infrastructure/logger/index.js"
 import { isDocumentMimeType } from "../mime.js"
 import { normalizeDocumentText } from "../normalize.js"
@@ -84,12 +85,12 @@ async function submit(
       new Blob([bytes.slice()], { type: req.mimeType }),
       req.filename || "document"
     )
-    const response = await fetch(apiUrl("api/v1/parsing/upload"), {
+    const response = await safeOutboundFetch(apiUrl("api/v1/parsing/upload"), {
       method: "POST",
       // No explicit content-type: FormData sets the multipart boundary itself.
       headers: authHeader(),
       body: form,
-      signal: AbortSignal.timeout(cfg().timeoutMs),
+      timeoutMs: cfg().timeoutMs,
     })
     if (!response.ok) {
       return base({
@@ -135,10 +136,13 @@ async function poll(jobToken: string): Promise<DocumentPollResult> {
 
   let status: string
   try {
-    const response = await fetch(apiUrl(`api/v1/parsing/job/${jobToken}`), {
-      headers: authHeader(),
-      signal: AbortSignal.timeout(pollTimeoutMs),
-    })
+    const response = await safeOutboundFetch(
+      apiUrl(`api/v1/parsing/job/${jobToken}`),
+      {
+        headers: authHeader(),
+        timeoutMs: pollTimeoutMs,
+      }
+    )
     if (!response.ok) {
       // A transient status-check failure → keep polling (the scheduler's deadline
       // bounds it); a 4xx (e.g. job not found) → terminal.
@@ -174,9 +178,9 @@ async function poll(jobToken: string): Promise<DocumentPollResult> {
 
   // Terminal success — fetch the markdown result.
   try {
-    const response = await fetch(
+    const response = await safeOutboundFetch(
       apiUrl(`api/v1/parsing/job/${jobToken}/result/markdown`),
-      { headers: authHeader(), signal: AbortSignal.timeout(pollTimeoutMs) }
+      { headers: authHeader(), timeoutMs: pollTimeoutMs }
     )
     if (!response.ok) {
       if (httpRetryable(response.status)) return { status: "pending" }

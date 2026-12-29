@@ -104,9 +104,10 @@ export async function uploadFile(
 }
 
 export async function getFileRecord(
-  fileId: string
+  fileId: string,
+  workspaceId?: string
 ): Promise<StoredFileRecord | null> {
-  const row = await getFileAssetJoinRow(fileId)
+  const row = await getFileAssetJoinRow(fileId, workspaceId)
   return row ? presentFileAsset(row) : null
 }
 

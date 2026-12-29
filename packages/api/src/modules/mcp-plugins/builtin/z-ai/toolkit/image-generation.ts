@@ -14,6 +14,7 @@
  */
 import { FILE_ORIGIN_SYSTEMS, textBlock, ToolDefinition } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import { saveFromUrl } from "../../../../../infrastructure/storage/file-io.js"
 import { pluginOutputFileRef } from "../../../file-ref.js"
@@ -135,15 +136,18 @@ export const imageGenFeature: SubFeature = {
       body.user_id = input.userId
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/images/generations`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120000),
-      })
+      const response = await safeOutboundFetch(
+        `${ZHIPU_API_BASE}/images/generations`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(120000),
+        }
+      )
 
       if (!response.ok) {
         await throwZhipuApiError("图像生成 API", response)

@@ -16,6 +16,7 @@ import {
   Cpu,
   House,
   ImagePlus,
+  Inbox,
   Loader2,
   Link2,
   LogOut,
@@ -68,6 +69,7 @@ const clientLog = createLogger("web.components.app-sidebar")
 const mainItems = [
   { href: "/dashboard", label: "Home", icon: House },
   { href: "/dashboard/chat", label: "Chat", icon: MessageSquare },
+  { href: "/dashboard/inbox", label: "Inbox", icon: Inbox },
   { href: "/dashboard/contacts", label: "Contacts", icon: ContactRound },
   {
     href: "/dashboard/remote-agents",
@@ -159,6 +161,10 @@ function isItemActive(pathname: string, href: string) {
 
   if (href === "/dashboard/skills") {
     return pathname === href || pathname.startsWith("/dashboard/skills/")
+  }
+
+  if (href === "/dashboard/inbox") {
+    return pathname === href || pathname.startsWith("/dashboard/inbox/")
   }
 
   return pathname === href

@@ -7,6 +7,7 @@ import { getOAuth2Tokens } from "better-auth/oauth2"
 import { expo } from "@better-auth/expo"
 import { config } from "../../config/index.js"
 import { createBetterAuthDialect } from "../../infrastructure/database/kysely.js"
+import { safeOutboundFetch } from "../../infrastructure/http/safe-outbound-fetch.js"
 import { createLogger } from "../../infrastructure/logger/index.js"
 import {
   backfillGeneratedUserAvatar,
@@ -187,7 +188,7 @@ function buildFeishuProvider() {
         { redirectURI: data.redirectURI },
         "Feishu token exchange (register this exact redirect_uri in the Feishu console)"
       )
-      const response = await fetch(FEISHU_TOKEN_URL, {
+      const response = await safeOutboundFetch(FEISHU_TOKEN_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json; charset=utf-8",
@@ -231,7 +232,7 @@ function buildFeishuProvider() {
     // apps). Email is frequently absent → synthesize one and mark it unverified
     // so it can never auto-link to (or auto-grant admin via) a real account.
     getUserInfo: async (tokens: { accessToken?: string }) => {
-      const response = await fetch(FEISHU_USER_INFO_URL, {
+      const response = await safeOutboundFetch(FEISHU_USER_INFO_URL, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${tokens.accessToken ?? ""}`,
@@ -771,7 +772,7 @@ export const auth = betterAuth({
               type: "text",
               text: { body: `Your Synapse verification code is ${code}` },
             }
-        const res = await fetch(
+        const res = await safeOutboundFetch(
           `https://graph.facebook.com/v21.0/${phoneId}/messages`,
           {
             method: "POST",

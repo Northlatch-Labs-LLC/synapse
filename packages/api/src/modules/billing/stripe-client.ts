@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
+import { safeOutboundFetch } from "../../infrastructure/http/safe-outbound-fetch.js"
 
 /**
  * Minimal Stripe REST client + webhook signature verification. Deliberately
@@ -40,7 +41,7 @@ export async function stripeRequest(
   path: string,
   params?: Record<string, string | number | boolean | undefined>
 ): Promise<JsonRecord> {
-  const response = await fetch(`${STRIPE_API_BASE}${path}`, {
+  const response = await safeOutboundFetch(`${STRIPE_API_BASE}${path}`, {
     method: "POST",
     headers: {
       Authorization: `Basic ${Buffer.from(`${apiKey}:`).toString("base64")}`,

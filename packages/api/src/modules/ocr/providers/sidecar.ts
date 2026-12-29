@@ -5,6 +5,7 @@
 // object. Keeps the retry-mapping in a single place so it can't drift.
 
 import { parseJsonObject } from "@synapse/shared"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import { normalizeOcrText } from "../normalize.js"
 import type { OcrProvider, OcrProviderRequest, OcrResult } from "../types.js"
 
@@ -56,7 +57,7 @@ export function buildSidecarOcrProvider(opts: SidecarOcrOptions): OcrProvider {
     }
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await safeOutboundFetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -64,7 +65,8 @@ export function buildSidecarOcrProvider(opts: SidecarOcrOptions): OcrProvider {
           mime_type: req.mimeType,
           ...opts.extraBody?.(),
         }),
-        signal: AbortSignal.timeout(opts.getTimeoutMs()),
+        timeoutMs: opts.getTimeoutMs(),
+        allowPrivate: true,
       })
 
       // 503 = the sidecar's bounded pool is saturated OR (ppocr) still warming
