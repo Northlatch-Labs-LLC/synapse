@@ -15,6 +15,8 @@ import {
   type RealtimeAsrSocketEventPayloadMap,
 } from "@synapse/shared"
 import { nowIsoInstant } from "@synapse/shared/datetime"
+import { config } from "../../config/index.js"
+import { checkCorsOrigin } from "../http/cors-origin.js"
 import {
   authenticateSessionFromHeaders,
   authenticateSessionToken,
@@ -288,10 +290,25 @@ export function setupAsrWebSocket(app: FastifyInstance) {
           }
 
           // Two auth paths (see websocket/index.ts): native bearer token in the
-          // auth frame, or the signed session cookie on the upgrade headers.
-          const authenticated = frameToken
-            ? await authenticateSessionToken(frameToken)
-            : await authenticateSessionFromHeaders(req.headers)
+          // auth frame, or the signed session cookie on the upgrade headers
+          // (with Origin allowlist check to prevent CSWSH).
+          let authenticated
+          if (frameToken) {
+            authenticated = await authenticateSessionToken(frameToken)
+          } else {
+            const originHeader =
+              typeof req.headers?.origin === "string"
+                ? req.headers.origin
+                : undefined
+            if (
+              !checkCorsOrigin(originHeader, config.http.corsAllowedOrigins)
+                .allowed
+            ) {
+              closeAsrClient(clientId, "Origin not allowed")
+              return
+            }
+            authenticated = await authenticateSessionFromHeaders(req.headers)
+          }
           if (!authenticated) {
             closeAsrClient(clientId, "Invalid or expired session")
             return

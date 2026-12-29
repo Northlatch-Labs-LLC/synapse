@@ -376,6 +376,7 @@ export async function listWorkspaceResourceGrantRequestRecords(params: {
     )
   }
   return listWorkspaceResourceGrantRequestPresentationRows({
+    workspaceId: params.workspaceId,
     resourceId: params.resourceId,
     direction: params.direction,
     requesterWorkspaceMemberId: identity.workspaceMemberId,

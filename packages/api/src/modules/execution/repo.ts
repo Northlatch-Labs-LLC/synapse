@@ -107,6 +107,7 @@ export async function insertPayloadBlob(params: {
       retentionClass: params.retentionClass,
       createdAt: sql`NOW()`,
     })
+    .onConflict((oc) => oc.column("sha256").doNothing())
     .returning("id")
     .executeTakeFirst()
 }

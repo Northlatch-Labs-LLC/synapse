@@ -88,3 +88,77 @@ test("parseCdpResponseFrame ignores malformed CDP WebSocket frames", () => {
     { id: 1, error: { code: -32000, message: "boom" } }
   )
 })
+
+test("browser_navigate rejects non-http/https URLs unconditionally", async () => {
+  const builtin = createBrowserBuiltin({ cdpEndpoint: "http://127.0.0.1:9222" })
+  for (const badUrl of [
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "chrome://settings",
+    "not a url",
+  ]) {
+    const res = await builtin.invokeTool({
+      toolName: "browser_navigate",
+      args: { url: badUrl },
+    })
+    assert.equal(res.isError, true)
+    const err = res._meta?.synapse_error as { code?: string } | undefined
+    assert.equal(err?.code, "invalid_request")
+  }
+})
+
+test("browser_navigate enforces neededOperations=['page.navigate'] and scope", async () => {
+  const builtin = createBrowserBuiltin({ cdpEndpoint: "http://127.0.0.1:9222" })
+  const makeEnvelope = (operations?: string[]) =>
+    ({
+      runtime_authorization: {
+        grant_specs: [
+          {
+            capability: "browser",
+            browser: {
+              action: "write",
+              scope_type: "origin",
+              origin: "https://example.com",
+              operations,
+            },
+          },
+        ],
+      },
+    }) as Parameters<typeof builtin.invokeTool>[0]["envelope"]
+
+  // Missing operations -> fail closed (permission_denied)
+  const missingOps = await builtin.invokeTool({
+    toolName: "browser_navigate",
+    args: { url: "https://example.com/page" },
+    envelope: makeEnvelope(undefined),
+  })
+  assert.equal(missingOps.isError, true)
+  assert.equal(
+    (missingOps._meta?.synapse_error as { code?: string } | undefined)?.code,
+    "permission_denied"
+  )
+
+  // Only page.read -> fail closed for browser_navigate
+  const wrongOp = await builtin.invokeTool({
+    toolName: "browser_navigate",
+    args: { url: "https://example.com/page" },
+    envelope: makeEnvelope(["page.read"]),
+  })
+  assert.equal(wrongOp.isError, true)
+  assert.equal(
+    (wrongOp._meta?.synapse_error as { code?: string } | undefined)?.code,
+    "permission_denied"
+  )
+
+  // Wrong origin -> fail closed
+  const wrongOrigin = await builtin.invokeTool({
+    toolName: "browser_navigate",
+    args: { url: "https://evil.com/page" },
+    envelope: makeEnvelope(["page.navigate"]),
+  })
+  assert.equal(wrongOrigin.isError, true)
+  assert.equal(
+    (wrongOrigin._meta?.synapse_error as { code?: string } | undefined)?.code,
+    "permission_denied"
+  )
+})

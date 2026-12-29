@@ -132,46 +132,62 @@ class _AdapterRegistry:
         global ``max_backends`` gate; refcounts it for the duration of the
         ``with`` block; deletes the secret dir only once refcount hits zero."""
         key = (tenant, cred_hash)
-        with self._lock:
-            self._evict_idle_locked()
-            entry = self._entries.get(key)
-            if entry is None or entry.retired:
-                entry = self._build_locked(tenant, cred, cred_hash, key)
-            entry.refcount += 1
-            entry.last_used = time.monotonic()
+        detached: list[_AdapterEntry] = []
+        while True:
+            batch: list[_AdapterEntry] = []
+            with self._lock:
+                batch.extend(self._evict_idle_locked())
+                entry = self._entries.get(key)
+                if entry is not None and not entry.retired:
+                    entry.refcount += 1
+                    entry.last_used = time.monotonic()
+                    detached.extend(batch)
+                    break
+                if (
+                    self._max_backends is not None
+                    and len(self._entries) >= self._max_backends
+                ):
+                    victim = self._lru_idle_victim_locked()
+                    if victim is None:
+                        if not batch:
+                            # No idle backend to evict — fail closed, retriable. Never thrash.
+                            raise BackendPoolExhausted(
+                                f"max_backends={self._max_backends} reached and all backends are in-flight"
+                            )
+                    else:
+                        victim.retired = True
+                        if (d := self._detach_retired_locked(victim)) is not None:
+                            batch.append(d)
+                if not batch:
+                    entry = self._build_locked(tenant, cred, cred_hash, key)
+                    entry.refcount += 1
+                    entry.last_used = time.monotonic()
+                    break
+            # Tear down detached entries outside self._lock (closes sessions,
+            # waits on child processes, and releases ports before retrying).
+            self._teardown_entries(batch)
+        if detached:
+            self._teardown_entries(detached)
         try:
             yield entry.handle
         finally:
+            detached_fin: Optional[_AdapterEntry] = None
             with self._lock:
                 entry.refcount -= 1
                 entry.last_used = time.monotonic()
-                self._maybe_delete_locked(entry)
+                detached_fin = self._detach_retired_locked(entry)
+            if detached_fin is not None:
+                self._teardown_entries([detached_fin])
 
     def _build_locked(
         self, tenant: str, cred: Any, cred_hash: str, key: tuple[str, str]
     ) -> _AdapterEntry:
-        # Enforce the global backend cap, evicting an idle (refcount==0) entry to
-        # make room (cross-tenant LRU). Never evict an in-flight backend.
-        self._enforce_max_backends_locked()
         config_dir = self._root / f"{self._safe_tenant(tenant)}-{cred_hash}"
         config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         handle = self._adapter.build(tenant=tenant, cred=cred, workdir=config_dir)
         entry = _AdapterEntry(handle, config_dir, cred_hash, tenant, key)
         self._entries[key] = entry
         return entry
-
-    def _enforce_max_backends_locked(self) -> None:
-        if self._max_backends is None:
-            return
-        while len(self._entries) >= self._max_backends:
-            victim = self._lru_idle_victim_locked()
-            if victim is None:
-                # No idle backend to evict — fail closed, retriable. Never thrash.
-                raise BackendPoolExhausted(
-                    f"max_backends={self._max_backends} reached and all backends are in-flight"
-                )
-            victim.retired = True
-            self._maybe_delete_locked(victim)
 
     def _lru_idle_victim_locked(self) -> Optional[_AdapterEntry]:
         candidates = [
@@ -183,10 +199,11 @@ class _AdapterRegistry:
             return None
         return min(candidates, key=lambda e: e.last_used)
 
-    def _evict_idle_locked(self) -> None:
+    def _evict_idle_locked(self) -> list[_AdapterEntry]:
         if self._idle_ttl <= 0:
-            return
+            return []
         now = time.monotonic()
+        detached: list[_AdapterEntry] = []
         for entry in list(self._entries.values()):
             if (
                 entry.refcount <= 0
@@ -194,35 +211,37 @@ class _AdapterRegistry:
                 and now - entry.last_used > self._idle_ttl
             ):
                 entry.retired = True
-                self._maybe_delete_locked(entry)
+                if (d := self._detach_retired_locked(entry)) is not None:
+                    detached.append(d)
+        return detached
 
-    def _maybe_delete_locked(self, entry: _AdapterEntry) -> None:
+    def _detach_retired_locked(self, entry: _AdapterEntry) -> Optional[_AdapterEntry]:
         if not (entry.retired and entry.refcount <= 0):
-            return
-        # Backend-specific teardown (close upstream session / SIGTERM child +
-        # reclaim port) runs first, THEN the secret dir is removed. The aclose
-        # hook is responsible for releasing any allocated port only after the
-        # child is confirmed exited.
-        if self._aclose_handle is not None:
-            with contextlib.suppress(Exception):
-                self._aclose_handle(entry.handle)
-        with contextlib.suppress(Exception):
-            shutil.rmtree(entry.config_dir, ignore_errors=True)
+            return None
         current = self._entries.get(entry.key)
         if current is entry:
             del self._entries[entry.key]
+        return entry
+
+    def _teardown_entries(self, entries: list[_AdapterEntry]) -> None:
+        # Backend-specific teardown (close upstream session / SIGTERM child +
+        # reclaim port) runs first outside self._lock, THEN the secret dir is removed.
+        for entry in entries:
+            if self._aclose_handle is not None:
+                with contextlib.suppress(Exception):
+                    self._aclose_handle(entry.handle)
+            with contextlib.suppress(Exception):
+                shutil.rmtree(entry.config_dir, ignore_errors=True)
 
     def shutdown(self) -> None:
+        to_teardown: list[_AdapterEntry] = []
         with self._lock:
             for entry in list(self._entries.values()):
                 entry.retired = True
                 if entry.refcount <= 0:
-                    if self._aclose_handle is not None:
-                        with contextlib.suppress(Exception):
-                            self._aclose_handle(entry.handle)
-                    with contextlib.suppress(Exception):
-                        shutil.rmtree(entry.config_dir, ignore_errors=True)
+                    to_teardown.append(entry)
             self._entries.clear()
+        self._teardown_entries(to_teardown)
 
     # --- test/introspection helpers ---------------------------------------
     def _entry_count(self) -> int:

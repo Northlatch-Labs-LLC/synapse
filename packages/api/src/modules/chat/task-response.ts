@@ -52,7 +52,7 @@ export type RespondToChatTaskDeps = {
   getConversationParticipant: (params: {
     conversationId: string
     workspaceMemberId: string
-  }) => Promise<{ id?: string | null } | null>
+  }) => Promise<{ id?: string | null; state?: string | null } | null>
   resolveTaskRequest: (
     params: ResolveTaskRequestParams
   ) => Promise<ResolveTaskRequestResult>
@@ -110,7 +110,11 @@ export async function respondToChatTaskUseCase(
     conversationId: params.conversationId,
     workspaceMemberId: params.workspaceMemberId,
   })
-  if (!resolverParticipant?.id) {
+  if (
+    !resolverParticipant?.id ||
+    (resolverParticipant.state !== undefined &&
+      resolverParticipant.state !== "active")
+  ) {
     return {
       statusCode: 403,
       body: {

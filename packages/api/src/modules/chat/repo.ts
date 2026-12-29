@@ -799,7 +799,7 @@ export async function updateConversationMutableFields(
     update.metadata = jsonbValue(input.metadata)
   }
   if (Object.keys(update).length > 0) {
-    void executor
+    await executor
       .updateTable("conversations")
       .set(update)
       .where("id", "=", input.conversationId)
@@ -815,7 +815,7 @@ export async function updateConversationMutableFields(
         "archived requires workspaceMemberId (per-member view state)"
       )
     }
-    void executor
+    await executor
       .insertInto("workspaceMemberConversationViews")
       .values({
         workspaceMemberId: input.workspaceMemberId,

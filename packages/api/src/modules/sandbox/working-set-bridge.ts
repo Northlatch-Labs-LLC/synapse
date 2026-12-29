@@ -168,9 +168,12 @@ export function makeDockerExecTransport(opts: {
     },
     async write(relpath, bytes) {
       const tmp = `${relpath}.synapse-tmp`
-      await exec(["exec", "-i", containerId, "sh", "-c", `cat > '${tmp}'`], {
-        stdin: bytes,
-      })
+      await exec(
+        ["exec", "-i", containerId, "sh", "-c", 'cat > "$1"', "sh", tmp],
+        {
+          stdin: bytes,
+        }
+      )
       await exec(["exec", containerId, "mv", "-f", tmp, relpath])
     },
     async remove(relpath) {

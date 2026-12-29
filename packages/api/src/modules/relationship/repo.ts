@@ -130,6 +130,8 @@ export async function selectWorkspaceMemberSummaryByUser(
     .select(workspaceMemberSummarySelection)
     .where("wm.workspaceId", "=", workspaceId)
     .where("wm.userId", "=", userId)
+    .where("wm.status", "=", "active")
+    .where("w.deletedAt", "is", null)
     .executeTakeFirst()
 }
 
@@ -142,6 +144,8 @@ export async function selectWorkspaceMemberSummaryById(
     .innerJoin("workspaces as w", "w.id", "wm.workspaceId")
     .select(workspaceMemberSummarySelection)
     .where("wm.id", "=", workspaceMemberId)
+    .where("wm.status", "=", "active")
+    .where("w.deletedAt", "is", null)
     .executeTakeFirst()
 }
 
@@ -164,6 +168,7 @@ export async function selectActorSummaryRow(actorId: string) {
       "avatar_file.id as avatarFileId",
     ])
     .where("a.id", "=", actorId)
+    .where("w.deletedAt", "is", null)
     .where("resource.deletedAt", "is", null)
     .where("resource.status", "=", "active")
     .executeTakeFirst()
@@ -198,6 +203,7 @@ export async function selectRemoteAgentSummaryRow(remoteAgentId: string) {
         ON resource.id = ra.id
       INNER JOIN workspaces w ON w.id = resource.workspace_id
       WHERE ra.id = ${remoteAgentId}
+        AND w.deleted_at IS NULL
         AND resource.deleted_at IS NULL
         AND resource.status = 'active'
       LIMIT 1
@@ -216,6 +222,8 @@ export async function selectWorkspaceMembersForHub(
     .select(workspaceMemberSummarySelection)
     .where("wm.workspaceId", "=", workspaceId)
     .where("wm.userId", "<>", excludeUserId)
+    .where("wm.status", "=", "active")
+    .where("w.deletedAt", "is", null)
     .orderBy("u.name", "asc")
     .execute()
 }
@@ -239,6 +247,7 @@ export async function selectWorkspaceActorsForHub(workspaceId: string) {
       "avatar_file.id as avatarFileId",
     ])
     .where("resource.workspaceId", "=", workspaceId)
+    .where("w.deletedAt", "is", null)
     .where("resource.deletedAt", "is", null)
     .where("resource.status", "=", "active")
     .orderBy("resource.displayName", "asc")
@@ -274,6 +283,7 @@ export async function selectWorkspaceRemoteAgentsForHub(workspaceId: string) {
             ON resource.id = ra.id
           INNER JOIN workspaces w ON w.id = resource.workspace_id
           WHERE resource.workspace_id = ${workspaceId}
+            AND w.deleted_at IS NULL
             AND resource.deleted_at IS NULL
             AND resource.status = 'active'
           ORDER BY resource.display_name ASC, ra.created_at ASC

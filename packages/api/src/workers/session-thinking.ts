@@ -79,6 +79,7 @@ import {
   markTurnWakeupsProcessed,
   publishSessionRuntime,
   restoreTurnWakeupsToPending,
+  transitionRunningSessionStatusIfNoPendingWakeups,
 } from "../modules/session/runtime.js"
 import { createTurn, updateTurnStatus } from "../modules/execution/service.js"
 import {
@@ -186,10 +187,26 @@ async function loadNewContextItems(params: {
   return { items, maxSequence }
 }
 
-async function putSessionToIdle(sessionId: string) {
+async function putSessionToIdle(sessionId: string): Promise<boolean> {
   const session = await getSession(sessionId)
   if (!session || session.status !== "running") {
-    return
+    return true
+  }
+
+  const transitioned = await transitionRunningSessionStatusIfNoPendingWakeups(
+    sessionId,
+    "idle",
+    { errorMessage: null }
+  )
+  if (!transitioned) {
+    await updateSessionStatus(sessionId, "queued", { errorMessage: null })
+    await publishSessionRuntime(session.workspaceId, sessionId, {
+      laneState: "queued",
+      health: ACTOR_RUNTIME_HEALTH.OK,
+      phase: "idle",
+      statusText: "Queued follow-up messages",
+    })
+    return false
   }
 
   // Tear down the file sandbox on the clean running→idle transition: commit all
@@ -207,7 +224,6 @@ async function putSessionToIdle(sessionId: string) {
     }
   }
 
-  await updateSessionStatus(sessionId, "idle", { errorMessage: null })
   await publishSessionRuntime(session.workspaceId, sessionId, {
     laneState: "idle",
     phase: "idle",
@@ -220,6 +236,7 @@ async function putSessionToIdle(sessionId: string) {
   })
 
   // session.status.changed event emit removed (S13): no subscribers.
+  return true
 }
 
 function isTurnInterruptedError(error: unknown) {
@@ -488,8 +505,17 @@ export function startSessionThinkingWorker() {
         const interrupts = await consumeInterrupts(sessionId)
         pendingWakeups = await getPendingWakeups(sessionId)
         if (pendingWakeups.length === 0) {
-          await putSessionToIdle(sessionId)
-          return { success: true, reason: "wakeup already handled" }
+          const wentIdle = await putSessionToIdle(sessionId)
+          if (!wentIdle) {
+            requeueAfterUnlock = true
+          }
+          return {
+            success: true,
+            reason: wentIdle
+              ? "wakeup already handled"
+              : "pending wakeup arrived",
+            requeued: requeueAfterUnlock,
+          }
         }
 
         let conversationParticipants: any[] | undefined
@@ -1514,7 +1540,10 @@ export function startSessionThinkingWorker() {
           })
           // session.status.changed event emit removed (S13).
         } else {
-          await putSessionToIdle(sessionId)
+          const wentIdle = await putSessionToIdle(sessionId)
+          if (!wentIdle) {
+            requeueAfterUnlock = true
+          }
         }
 
         await mcpTools.shutdown().catch(() => {})
@@ -1651,9 +1680,13 @@ export function startSessionThinkingWorker() {
             )
             // session.status.changed event emit removed (S13).
           } else {
-            await runCleanupStep(`put session ${sessionId} idle`, () =>
-              putSessionToIdle(sessionId)
-            )
+            await runCleanupStep(`put session ${sessionId} idle`, async () => {
+              const wentIdle = await putSessionToIdle(sessionId)
+              if (!wentIdle) {
+                requeueAfterUnlock = true
+                requeueTrigger = "system_interrupt"
+              }
+            })
           }
 
           await runCleanupStep(
@@ -1667,24 +1700,49 @@ export function startSessionThinkingWorker() {
           }
         }
 
-        await runCleanupStep(`mark session ${sessionId} blocked`, () =>
-          updateSessionStatus(sessionId, "blocked", { errorMessage })
-        )
-        await runCleanupStep(
-          `publish blocked runtime for session ${sessionId}`,
-          () =>
-            publishSessionRuntime(workspaceId, sessionId, {
-              laneState: "blocked",
-              health: ACTOR_RUNTIME_HEALTH.ERROR,
-              phase: "error",
-              statusText: errorMessage,
-              activeTurnId: turn?.id,
-              lastError: {
-                message: errorMessage,
-                at: nowIsoInstant(),
-              },
-            })
-        )
+        let markedBlocked = true
+        await runCleanupStep(`mark session ${sessionId} blocked`, async () => {
+          if (failedSession?.status === "running") {
+            markedBlocked =
+              await transitionRunningSessionStatusIfNoPendingWakeups(
+                sessionId,
+                "blocked",
+                { errorMessage }
+              )
+            if (!markedBlocked) {
+              requeueAfterUnlock = true
+              await updateSessionStatus(sessionId, "queued", {
+                errorMessage: null,
+              })
+              await publishSessionRuntime(workspaceId, sessionId, {
+                laneState: "queued",
+                health: ACTOR_RUNTIME_HEALTH.OK,
+                phase: "idle",
+                statusText: "Queued follow-up messages",
+                lastError: null,
+              })
+            }
+          } else {
+            await updateSessionStatus(sessionId, "blocked", { errorMessage })
+          }
+        })
+        if (markedBlocked) {
+          await runCleanupStep(
+            `publish blocked runtime for session ${sessionId}`,
+            () =>
+              publishSessionRuntime(workspaceId, sessionId, {
+                laneState: "blocked",
+                health: ACTOR_RUNTIME_HEALTH.ERROR,
+                phase: "error",
+                statusText: errorMessage,
+                activeTurnId: turn?.id,
+                lastError: {
+                  message: errorMessage,
+                  at: nowIsoInstant(),
+                },
+              })
+          )
+        }
         // session.status.changed event emit removed (S13).
         await runCleanupStep(
           `shutdown MCP tools for session ${sessionId}`,
@@ -1701,7 +1759,7 @@ export function startSessionThinkingWorker() {
         // session's off-box VM deadline forever (a paid-resource leak with no
         // session ever consuming it). Best-effort — a teardown failure must not
         // stop the block cleanup (commit conflicts are already surfaced elsewhere).
-        if (sandboxEnabled) {
+        if (sandboxEnabled && markedBlocked) {
           await runCleanupStep(
             `teardown sandbox for blocked session ${sessionId}`,
             () => teardownSandbox(sessionId)

@@ -561,8 +561,23 @@ export function registerAutomationToolPlugins(): void {
       if (!context) {
         throwToolError("No session context available")
       }
+      const session = await getSession(context.sessionId)
+      if (!session) {
+        throwToolError("Session not found")
+      }
 
       const { eventSourceId } = parseViewEventSourceHistoryToolInput(input)
+      const accessibleSources = await listAutomationEventSources(
+        context.workspaceId,
+        undefined,
+        {
+          conversationId: session.conversationId,
+          actorId: context.actorId,
+        }
+      )
+      if (!accessibleSources.some((source) => source.id === eventSourceId)) {
+        throwToolError("Event source is not accessible for this session")
+      }
 
       const occurrences = await listAutomationOccurrences(context.workspaceId, {
         eventSourceId,

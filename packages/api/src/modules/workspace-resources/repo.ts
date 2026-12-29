@@ -507,6 +507,7 @@ export async function replaceWorkspaceResourceGrantsTx(params: {
 
 /** Grant requests for a resource joined to grantee/scope for presentation. */
 export async function listWorkspaceResourceGrantRequestPresentationRows(params: {
+  workspaceId: string
   resourceId: string
   direction: WorkspaceResourceGrantRequestDirection
   requesterWorkspaceMemberId: string
@@ -545,6 +546,7 @@ export async function listWorkspaceResourceGrantRequestPresentationRows(params: 
       "scope.workspaceId as granteeScopeWorkspaceIdViaJoin",
       "scope.conversationId as granteeScopeConversationIdViaJoin",
     ])
+    .where("app_request.workspaceId", "=", params.workspaceId)
     .where("app_request.workspaceResourceId", "=", params.resourceId)
     .where((eb) =>
       params.direction === WORKSPACE_RESOURCE_GRANT_REQUEST_DIRECTION.OUTGOING

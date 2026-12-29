@@ -74,11 +74,16 @@ async function storePayloadBlobInternal(
     byteSize: Buffer.byteLength(body, "utf8"),
     retentionClass,
   })
-  if (!inserted) {
+  if (inserted) {
+    return inserted.id
+  }
+
+  const conflicted = await findPayloadBlobBySha256(sha256)
+  if (!conflicted) {
     throw new Error("Failed to store payload blob")
   }
 
-  return inserted.id
+  return conflicted.id
 }
 
 export async function storePayloadBlob(

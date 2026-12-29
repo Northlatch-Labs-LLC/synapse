@@ -121,6 +121,9 @@ server {
 
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header Alt-Svc 'h3=":443"; ma=86400' always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     # --- Browser auto-reporting (W3C Reporting API + NEL) -> POST /api/v1/reports
     # Same-origin endpoint (proxied below under /api/), so no CORS preflight is
@@ -305,6 +308,9 @@ server {
 
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header Alt-Svc 'h3=":443"; ma=86400' always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     # --- Browser auto-reporting (W3C Reporting API + NEL) -> POST /api/v1/reports
     # Same-origin endpoint (proxied below under /api/), so no CORS preflight is
@@ -433,6 +439,9 @@ server {
 
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header Alt-Svc 'h3=":443"; ma=86400' always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     # Sidecar tarballs are ~150-205MB; Verdaccio's own max_body_size is
     # 512mb. The default proxy cap would reject a publish, so raise it here.

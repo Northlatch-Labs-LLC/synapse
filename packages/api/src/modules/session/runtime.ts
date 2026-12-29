@@ -176,7 +176,16 @@ function getToolSource(
   return { kind: "system" }
 }
 
-function getToolDisplayDetail(params: {
+export function extractNonEmptyFinalErrorPayload(
+  finalErrorPayload: unknown
+): string | undefined {
+  return Object.keys(parseJsonObjectOrUndefined(finalErrorPayload) ?? {})
+    .length > 0
+    ? formatRuntimeJsonForPresentation(finalErrorPayload)
+    : undefined
+}
+
+export function getToolDisplayDetail(params: {
   toolCallStatus: string
   taskStatus?: string
   statusMessage?: string
@@ -412,15 +421,14 @@ async function buildToolActivityDetail(turnId: string) {
       toolCall.sourceKind,
       toolCall.sourceSnapshot
     )
+    const formattedFinalErrorPayload = extractNonEmptyFinalErrorPayload(
+      task?.finalErrorPayload
+    )
     const displayDetailStatus = getToolDisplayDetail({
       toolCallStatus: toolCall.status,
       taskStatus,
       statusMessage: task?.statusMessage || undefined,
-      errorMessage:
-        latestResult?.errorMessage ||
-        (typeof task?.finalErrorPayload === "object"
-          ? formatRuntimeJsonForPresentation(task.finalErrorPayload)
-          : undefined),
+      errorMessage: latestResult?.errorMessage || formattedFinalErrorPayload,
     })
 
     // Resolve the CURRENT presentation descriptor by following the source
@@ -437,11 +445,7 @@ async function buildToolActivityDetail(turnId: string) {
       meta: readToolMeta(latestResult?.metadata),
       task: task?.finalResultPayload,
       error:
-        latestResult?.errorMessage ||
-        (typeof task?.finalErrorPayload === "object"
-          ? formatRuntimeJsonForPresentation(task.finalErrorPayload)
-          : undefined) ||
-        undefined,
+        latestResult?.errorMessage || formattedFinalErrorPayload || undefined,
       bodyBlocks: buildResultBodyBlocks({
         resultParts,
         latestResult,
@@ -453,6 +457,7 @@ async function buildToolActivityDetail(turnId: string) {
 
     const rendered = await redactDeep({
       icon: request.icon,
+      displayDetailStatus,
       titlePresentation: request.title,
       detailPresentation: request.detail,
       requestBlocks: request.requestBlocks,
@@ -470,7 +475,7 @@ async function buildToolActivityDetail(turnId: string) {
       // displayTitle/displayDetail remain the fallback strings old clients read.
       displayTitle: rendered.titlePresentation.fallback,
       displayDetail:
-        displayDetailStatus ?? rendered.detailPresentation?.fallback,
+        rendered.displayDetailStatus ?? rendered.detailPresentation?.fallback,
       titlePresentation: rendered.titlePresentation,
       ...(rendered.detailPresentation
         ? { detailPresentation: rendered.detailPresentation }
@@ -1025,6 +1030,20 @@ export async function restoreTurnWakeupsToPending(
   executor?: Executor
 ) {
   await repo.restoreTurnWakeupsToPending(turnId, executor)
+}
+
+export async function transitionRunningSessionStatusIfNoPendingWakeups(
+  sessionId: string,
+  status: "idle" | "blocked",
+  extra?: { errorMessage?: string | null },
+  executor?: Executor
+): Promise<boolean> {
+  return repo.transitionRunningSessionStatusIfNoPendingWakeups(
+    sessionId,
+    status,
+    extra,
+    executor
+  )
 }
 
 export async function getPendingWakeupCount(

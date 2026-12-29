@@ -659,6 +659,7 @@ export async function actorThink(
   let currentSystem = options?.system || ""
   let currentCollaborationMode = options?.collaborationMode || "default"
   let allTools: import("@synapse/shared").ToolDefinition[] = []
+  let activeCallableToolNames = new Set<string>()
   // No env fallback: a turn can only run against a resolved model plan that came
   // from a configured model group. If resolution produced nothing, fail loud so
   // the worker marks the turn failed + session blocked (see session-thinking
@@ -824,6 +825,7 @@ export async function actorThink(
     const filteredCallable = resolvedCallable.filter(
       (tool) => !toolWireRegistry.mcpWireNames.has(tool.name)
     )
+    activeCallableToolNames = new Set(filteredCallable.map((tool) => tool.name))
     allTools = [...filteredCallable, ...toolWireRegistry.wireTools]
     return resolvedCallable
   }
@@ -1363,7 +1365,7 @@ export async function actorThink(
               toolCallId: tc.callId,
               toolName: tc.toolName,
             },
-            () => executeCallableTools([tc])
+            () => executeCallableTools([tc], activeCallableToolNames)
           )
           callableResults.push(res)
 

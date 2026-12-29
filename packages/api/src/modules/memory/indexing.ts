@@ -343,31 +343,18 @@ export async function rebuildMemoryItemLexicalIndex(memoryItemId: string) {
     tags: source.item.tags || [],
     category: source.item.category,
   })
-  const currentActiveVersion = Number(source.item.activeIndexVersion || 0)
-  const currentStagedVersion = Number(source.item.stagedIndexVersion || 0)
-  const nextIndexVersion =
-    Math.max(currentActiveVersion, currentStagedVersion) + 1
-  const shouldStageNextVersion = currentActiveVersion > 0
-  const nextActiveVersion = shouldStageNextVersion
-    ? currentActiveVersion
-    : nextIndexVersion
-  const nextStagedVersion = shouldStageNextVersion ? nextIndexVersion : null
-
-  await commitMemoryItemLexicalRebuild({
+  const committed = await commitMemoryItemLexicalRebuild({
     memoryItemId,
     workspaceId: source.item.workspaceId,
     searchText,
     textDigest: source.item.textDigest,
     state: source.item.state,
-    nextIndexVersion,
-    nextActiveVersion,
-    nextStagedVersion,
-    currentStagedVersion,
     specs,
   })
+  if (!committed) return null
 
   return {
-    indexVersion: nextIndexVersion,
+    indexVersion: committed.indexVersion,
     chunkCount: specs.length,
   }
 }
@@ -430,7 +417,7 @@ export async function reindexMemoryItemEmbeddings(
   // strictly for provider=none so a CONFIGURED provider's error stays queryable.
   if (provider.key === "none" || chunks.length === 0) {
     const disabled = provider.key === "none"
-    await commitMemoryItemIndexOutcome({
+    const committed = await commitMemoryItemIndexOutcome({
       memoryItemId,
       targetIndexVersion,
       activeIndexVersion,
@@ -439,6 +426,9 @@ export async function reindexMemoryItemEmbeddings(
       embeddingDim: disabled ? null : provider.dimension,
       indexStatus: disabled ? "lexical_ready" : "ready",
     })
+    if (!committed) {
+      return { status: "stale" as const }
+    }
     return {
       status: "ready" as const,
       chunkCount: chunks.length,
@@ -468,7 +458,7 @@ export async function reindexMemoryItemEmbeddings(
       // failed + index_error (queryable/alertable) and stop; retrying won't help.
       // Still PROMOTE the staged version (with no embeddings) so recall serves the
       // edited lexical content instead of freezing on the stale prior version.
-      await commitMemoryItemIndexOutcome({
+      const committed = await commitMemoryItemIndexOutcome({
         memoryItemId,
         targetIndexVersion,
         activeIndexVersion,
@@ -478,6 +468,9 @@ export async function reindexMemoryItemEmbeddings(
         embeddingDim: provider.dimension,
         indexError: batchResult.error,
       })
+      if (!committed) {
+        return { status: "stale" as const }
+      }
       return { status: "failed" as const, error: batchResult.error }
     }
     for (let index = 0; index < batch.length; index += 1) {
@@ -497,7 +490,7 @@ export async function reindexMemoryItemEmbeddings(
     )
   }
 
-  await commitMemoryItemIndexOutcome({
+  const committed = await commitMemoryItemIndexOutcome({
     memoryItemId,
     targetIndexVersion,
     activeIndexVersion,
@@ -506,6 +499,9 @@ export async function reindexMemoryItemEmbeddings(
     embeddingModel: provider.engineVersion,
     embeddingDim: provider.dimension,
   })
+  if (!committed) {
+    return { status: "stale" as const }
+  }
 
   return {
     status: "ready" as const,

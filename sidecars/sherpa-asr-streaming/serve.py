@@ -49,6 +49,8 @@ from _shared import tracing
 log = logging.getLogger("sherpa-asr-streaming")
 
 MAX_CONCURRENCY = max(1, int(os.environ.get("SHERPA_STREAM_MAX_CONCURRENCY", "4")))
+MAX_PCM_BYTES = max(1, int(os.environ.get("SHERPA_STREAM_MAX_PCM_BYTES", str(32 * 1024 * 1024))))
+RECV_TIMEOUT_S = max(1.0, float(os.environ.get("SHERPA_STREAM_RECV_TIMEOUT_S", "60")))
 
 # One worker thread: the recognizer is shared + not assumed thread-safe, so warm-up
 # and every decode share this single thread and thereby serialize.
@@ -219,12 +221,35 @@ async def ws_endpoint(ws: WebSocket) -> None:
         session = StreamSession(_recognizer)
         loop = asyncio.get_running_loop()
         while True:
-            message = await ws.receive()
+            try:
+                message = await asyncio.wait_for(ws.receive(), timeout=RECV_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "type": "error",
+                            "message": "sherpa-stream receive timeout",
+                        }
+                    )
+                )
+                await ws.close()
+                break
             if message["type"] == "websocket.disconnect":
                 break
 
             data = message.get("bytes")
             if data is not None:
+                if pcm_bytes + len(data) > MAX_PCM_BYTES:
+                    await ws.send_text(
+                        json.dumps(
+                            {
+                                "type": "error",
+                                "message": "sherpa-stream max audio bytes exceeded",
+                            }
+                        )
+                    )
+                    await ws.close()
+                    break
                 pcm_bytes += len(data)
                 samples = pcm_s16le_to_float32(data)
                 if samples.size == 0:

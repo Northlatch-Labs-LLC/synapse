@@ -12,6 +12,7 @@ import { MessageSquare } from "lucide-react"
 
 import { api } from "@/lib/api"
 import { createLogger } from "@/lib/client-logger"
+import { toast } from "sonner"
 
 const clientLog = createLogger("web.dashboard.chat")
 
@@ -124,6 +125,10 @@ function ChatPageContent() {
   const selectedConversation = conversations.find(
     (conversation) => conversation.id === selectedConversationId
   )
+  const showMobileConversationPane = Boolean(
+    selectedConversation ||
+    (loadingConversations && (conversationParam || selectedConversationId))
+  )
   const composerDisabled = loadingConversations || !clientInstanceId
   const conversationLoading =
     loadingConversations || loadingMessages || !clientInstanceId
@@ -133,6 +138,17 @@ function ChatPageContent() {
     nextParams.set("conversation", conversationId)
     nextParams.delete("actor")
     router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false })
+  }
+
+  function handleBackToList() {
+    selectConversation(null)
+    const nextParams = new URLSearchParams(searchParams.toString())
+    nextParams.delete("conversation")
+    nextParams.delete("actor")
+    const nextQuery = nextParams.toString()
+    router.replace(nextQuery ? `${pathname}?${nextQuery}` : pathname, {
+      scroll: false,
+    })
   }
 
   function handleSelectConversation(id: string) {
@@ -164,6 +180,11 @@ function ChatPageContent() {
       updateConversationRoute(conversationId)
     } catch (err) {
       clientLog.error("Failed to create conversation:", err)
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : "Failed to create conversation"
+      )
     }
   }
 
@@ -193,7 +214,13 @@ function ChatPageContent() {
 
   return (
     <div className="flex h-full min-h-0 w-full max-w-full min-w-0 overflow-hidden">
-      <div className="flex min-h-0 w-[22rem] min-w-0 shrink-0 flex-col">
+      <div
+        className={
+          showMobileConversationPane
+            ? "hidden min-h-0 w-full min-w-0 shrink-0 flex-col md:flex md:w-[22rem]"
+            : "flex min-h-0 w-full min-w-0 shrink-0 flex-col md:w-[22rem]"
+        }
+      >
         <ConversationList
           conversations={conversations}
           loading={loadingConversations}
@@ -206,14 +233,27 @@ function ChatPageContent() {
             void api
               .setConversationArchived(workspaceId, conversationId, archived)
               .then(() => loadConversations(workspaceId))
-              .catch((err) =>
+              .catch((err) => {
                 clientLog.error("Failed to archive conversation:", err)
-              )
+                toast.error(
+                  err instanceof Error && err.message
+                    ? err.message
+                    : archived
+                      ? "Failed to archive conversation"
+                      : "Failed to unarchive conversation"
+                )
+              })
           }}
         />
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        className={
+          showMobileConversationPane
+            ? "flex min-h-0 min-w-0 flex-1 flex-col"
+            : "hidden min-h-0 min-w-0 flex-1 flex-col md:flex"
+        }
+      >
         {selectedConversation ? (
           <ConversationChat
             conversation={selectedConversation}
@@ -227,6 +267,7 @@ function ChatPageContent() {
             }
             remoteAgentRuntimes={remoteAgentRuntimeMap}
             onSend={handleSend}
+            onBack={handleBackToList}
             workspaceId={workspaceId}
             onRefreshConversation={() => loadConversations(workspaceId)}
             contactBasePath="/dashboard/contacts"

@@ -138,9 +138,11 @@ test("S12 — applyManifest replicates via tmp+Move and propagates Removes (neve
     assert.ok(!c.argv.includes("cp"), "never docker cp")
     assert.ok(!c.argv.some((a) => a === "tar"), "never tar -x")
   }
-  // Writes go tmp-then-Move: `cat > '<rel>.synapse-tmp'` then `mv -f <tmp> <rel>`.
-  const wroteTmp = calls.filter((c) =>
-    c.argv.some((a) => a.includes(".synapse-tmp") && a.startsWith("cat >"))
+  // Writes go tmp-then-Move: `cat > "$1"` with positional tmp arg, then `mv -f <tmp> <rel>`.
+  const wroteTmp = calls.filter(
+    (c) =>
+      c.argv.includes('cat > "$1"') &&
+      c.argv.some((a) => a.endsWith(".synapse-tmp"))
   )
   assert.equal(wroteTmp.length, 2, "two files written via tmp")
   assert.ok(

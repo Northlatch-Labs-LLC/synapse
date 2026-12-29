@@ -20,6 +20,7 @@ import {
   recoverUndeliveredResolvedTask,
 } from "../../tool-call-tasks/service.js"
 import { updateSessionCollaboration } from "../../session/service.js"
+import { getConversationParticipantUseCase } from "../../chat/participant-roster.js"
 import { workspaceMemberSubject } from "../../access/service.js"
 import { authorizeActionDefault } from "../../access/guards.js"
 import {
@@ -311,6 +312,16 @@ export async function resolveTaskRequest(
         task: storedPayload.task,
         createdGrant: undefined,
       }
+    }
+
+    const resolverParticipant = await getConversationParticipantUseCase({
+      conversationId: locked.conversationId,
+      participantId: params.resolverParticipantId,
+      workspaceMemberId: params.resolverWorkspaceMemberId,
+      queryable: client,
+    })
+    if (!resolverParticipant || resolverParticipant.state !== "active") {
+      throw new Error("You are not an active participant in this conversation")
     }
 
     if (

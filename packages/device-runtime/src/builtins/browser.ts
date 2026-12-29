@@ -9,6 +9,10 @@
 
 import WebSocket from "ws"
 import { z } from "zod"
+import {
+  browserPolicyAllows,
+  resolveUrlScope,
+} from "@synapse/shared/access/policies"
 import type { CatalogProvider, CatalogToolInvocationResult } from "../types.js"
 import type {
   RuntimeCatalogExposure,
@@ -101,6 +105,23 @@ export function createBrowserBuiltin(
           message: `browser builtin does not handle ${input.toolName}`,
         })
       }
+      let navigateUrl: string | undefined
+      if (input.toolName === "browser_navigate") {
+        const rawUrl = input.args["url"]
+        if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+          return toolErrorResult({
+            code: "invalid_request",
+            message: "browser_navigate: 'url' (string) is required",
+          })
+        }
+        if (!isHttpOrHttpsUrl(rawUrl)) {
+          return toolErrorResult({
+            code: "invalid_request",
+            message: "browser_navigate: only http: and https: URLs are allowed",
+          })
+        }
+        navigateUrl = rawUrl
+      }
       // Device-side runtime authorization. browser_navigate is a "write"
       // (changes page URL); browser_read_text is a "read".
       const requiredAction: "read" | "write" =
@@ -126,24 +147,37 @@ export function createBrowserBuiltin(
         }
         // Origin check: at least one grant must cover the relevant URL.
         // read_text: check at dispatch time below after we have the current target
-        let targetUrl = ""
-        if (
-          input.toolName === "browser_navigate" &&
-          typeof input.args["url"] === "string"
-        ) {
-          targetUrl = input.args["url"] as string
-        }
-        if (input.toolName === "browser_navigate" && targetUrl) {
-          const allowed = browserGrants.some(
-            (g) =>
-              (g.browser!.action === requiredAction ||
-                g.browser!.action === "write") &&
-              browserPolicyCoversUrl(g.browser!, targetUrl)
-          )
+        if (input.toolName === "browser_navigate" && navigateUrl) {
+          const scope = resolveUrlScope(navigateUrl)
+          const allowed =
+            Boolean(scope.origin) &&
+            browserGrants.some((g) => {
+              const b = g.browser!
+              if (!b.scope_type) return false
+              return browserPolicyAllows(
+                {
+                  action: b.action,
+                  scopeType: b.scope_type,
+                  origin: b.origin,
+                  host: b.host,
+                  registrableDomain: b.registrable_domain,
+                  operations: b.operations as Parameters<
+                    typeof browserPolicyAllows
+                  >[0]["operations"],
+                },
+                {
+                  needed: "write",
+                  origin: scope.origin,
+                  host: scope.host,
+                  registrableDomain: scope.registrableDomain,
+                  neededOperations: ["page.navigate"],
+                }
+              )
+            })
           if (!allowed) {
             return toolErrorResult({
               code: "permission_denied",
-              message: `browser_navigate(${targetUrl}) not covered by any browser grant scope`,
+              message: `browser_navigate(${navigateUrl}) not covered by any browser grant scope`,
             })
           }
         }
@@ -166,13 +200,7 @@ export function createBrowserBuiltin(
       }
       try {
         if (input.toolName === "browser_navigate") {
-          const url = input.args["url"]
-          if (typeof url !== "string" || url.length === 0) {
-            return toolErrorResult({
-              code: "invalid_request",
-              message: "browser_navigate: 'url' (string) is required",
-            })
-          }
+          const url = navigateUrl!
           const waitFor =
             typeof input.args["wait_for"] === "string"
               ? (input.args["wait_for"] as string)
@@ -207,9 +235,34 @@ export function createBrowserBuiltin(
           const browserGrants = (
             input.envelope.runtime_authorization?.grant_specs ?? []
           ).filter((g) => g.capability === "browser" && g.browser)
-          const allowed = browserGrants.some((g) =>
-            browserPolicyCoversUrl(g.browser!, target.url)
-          )
+          const scope = isHttpOrHttpsUrl(target.url)
+            ? resolveUrlScope(target.url)
+            : {}
+          const allowed =
+            Boolean(scope.origin) &&
+            browserGrants.some((g) => {
+              const b = g.browser!
+              if (!b.scope_type) return false
+              return browserPolicyAllows(
+                {
+                  action: b.action,
+                  scopeType: b.scope_type,
+                  origin: b.origin,
+                  host: b.host,
+                  registrableDomain: b.registrable_domain,
+                  operations: b.operations as Parameters<
+                    typeof browserPolicyAllows
+                  >[0]["operations"],
+                },
+                {
+                  needed: "read",
+                  origin: scope.origin,
+                  host: scope.host,
+                  registrableDomain: scope.registrableDomain,
+                  neededOperations: ["page.read"],
+                }
+              )
+            })
           if (!allowed) {
             return toolErrorResult({
               code: "permission_denied",
@@ -320,47 +373,14 @@ export function parseCdpResponseFrame(raw: string): {
   return parsed.data
 }
 
-/**
- * Check whether a browser grant_spec policy covers a given URL. The policy
- * pins either an exact origin, a host, or a registrable domain; an empty
- * policy (no scope_type) is treated as "no coverage" — callers must require
- * an explicit scope.
- */
-export function browserPolicyCoversUrl(
-  policy: {
-    action: "read" | "write"
-    scope_type?: "host" | "domain" | "origin"
-    origin?: string
-    host?: string
-    registrable_domain?: string
-  },
-  url: string
-): boolean {
+function isHttpOrHttpsUrl(url: string): boolean {
   let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
     return false
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return false
-  }
-  switch (policy.scope_type) {
-    case "origin":
-      return !!policy.origin && parsed.origin === policy.origin
-    case "host":
-      return !!policy.host && parsed.hostname === policy.host
-    case "domain": {
-      if (!policy.registrable_domain) return false
-      // crude eTLD+1 match: hostname equals or ends with ".${registrable_domain}".
-      return (
-        parsed.hostname === policy.registrable_domain ||
-        parsed.hostname.endsWith(`.${policy.registrable_domain}`)
-      )
-    }
-    default:
-      return false
-  }
+  return parsed.protocol === "http:" || parsed.protocol === "https:"
 }
 
 /**

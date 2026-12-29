@@ -7,7 +7,11 @@ import { join } from "node:path"
 import type { ChildProcess } from "node:child_process"
 
 import { createLocalFsBackend } from "../vfs.js"
-import { dispatchRipgrep, parseRipgrepMatchFrame } from "./ripgrep-runner.js"
+import {
+  dispatchRipgrep,
+  parseRipgrepMatchFrame,
+  RipgrepInvalidRequestError,
+} from "./ripgrep-runner.js"
 
 function fakeSpawn(lines: string[]) {
   return ((..._args: unknown[]) => {
@@ -316,6 +320,101 @@ test("dispatchRipgrep mode=path applies query + glob filters", async () => {
     })
     const paths = out.hits.map((h) => h.path).sort()
     assert.deepEqual(paths, ["/notes/intro.md", "/notes/intro.txt"])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("dispatchRipgrep passes '--' before query and paths, and drains stderr", async () => {
+  const root = mkdtempSync(join(tmpdir(), "synapse-rg-"))
+  try {
+    const be = createLocalFsBackend({ rootPath: root })
+    await be.start()
+    const capturedArgs: string[][] = []
+    const spawnWithStderr = ((_cmd: string, args: string[]) => {
+      capturedArgs.push(args)
+      const stdout = new EventEmitter()
+      const stderr = new EventEmitter()
+      const proc = new EventEmitter() as EventEmitter & {
+        stdout: typeof stdout
+        stderr: typeof stderr
+        kill: () => void
+      }
+      proc.stdout = stdout
+      proc.stderr = stderr
+      proc.kill = () => {}
+      setImmediate(() => {
+        stderr.emit("data", Buffer.from("some warning on stderr\n"))
+        stdout.emit("data", "")
+        proc.emit("close", 0)
+      })
+      return proc as unknown as ChildProcess
+    }) as unknown as typeof import("node:child_process").spawn
+
+    await dispatchRipgrep({
+      mode: "content",
+      query: "--files",
+      regex: false,
+      limit: 10,
+      offset: 0,
+      allowedPrefixes: ["/"],
+      hostRootPath: be.hostRootPath,
+      backend: be,
+      cfg: { maxOffset: 10000 },
+      deps: { spawnImpl: spawnWithStderr, ripgrepPath: "/fake/rg" },
+    })
+    assert.equal(capturedArgs.length, 1)
+    const contentArgs = capturedArgs[0]!
+    const dashDashIdx = contentArgs.indexOf("--")
+    assert.ok(dashDashIdx >= 0, "expected '--' separator in content args")
+    assert.equal(contentArgs[dashDashIdx + 1], "--files")
+    assert.equal(contentArgs[dashDashIdx + 2], be.hostRootPath)
+
+    await dispatchRipgrep({
+      mode: "path",
+      query: "intro",
+      regex: false,
+      limit: 10,
+      offset: 0,
+      allowedPrefixes: ["/"],
+      hostRootPath: be.hostRootPath,
+      backend: be,
+      cfg: { maxOffset: 10000 },
+      deps: { spawnImpl: spawnWithStderr, ripgrepPath: "/fake/rg" },
+    })
+    assert.equal(capturedArgs.length, 2)
+    const pathArgs = capturedArgs[1]!
+    const pathDashIdx = pathArgs.indexOf("--")
+    assert.ok(pathDashIdx >= 0, "expected '--' separator in path args")
+    assert.equal(pathArgs[pathDashIdx + 1], be.hostRootPath)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("dispatchRipgrep mode=path rejects invalid regex with invalid_request", async () => {
+  const root = mkdtempSync(join(tmpdir(), "synapse-rg-"))
+  try {
+    const be = createLocalFsBackend({ rootPath: root })
+    await be.start()
+    await assert.rejects(
+      () =>
+        dispatchRipgrep({
+          mode: "path",
+          query: "[unclosed",
+          regex: true,
+          limit: 10,
+          offset: 0,
+          allowedPrefixes: ["/"],
+          hostRootPath: be.hostRootPath,
+          backend: be,
+          cfg: { maxOffset: 10000 },
+          deps: { spawnImpl: fakeSpawn([]), ripgrepPath: "/fake/rg" },
+        }),
+      (err: unknown) =>
+        err instanceof RipgrepInvalidRequestError &&
+        err.code === "invalid_request"
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -242,8 +242,10 @@ class MijiaAdapter:
             self._api = mijiaAPI(auth_path)
 
             if not self._api.available:
-                if not self._config.enableQR:
-                    _LOGGER.warning("mijiaAPI 3.x only supports QR login; forcing QR flow")
+                if not self._config.enableQR or self._config.qr_open_mode == "none":
+                    raise RuntimeError(
+                        "Mijia authentication is missing or expired and interactive QR login is disabled"
+                    )
                 _LOGGER.info("Starting QR code login flow")
                 self._auth_data = self._api.login()
             else:

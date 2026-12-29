@@ -343,21 +343,35 @@ export async function commitMemoryItemLexicalRebuild(params: {
   searchText: string
   textDigest: string
   state: string
-  nextIndexVersion: number
-  nextActiveVersion: number
-  nextStagedVersion: number | null
-  currentStagedVersion: number
   specs: Array<{
     chunkIndex: number
     chunkKind: "digest" | "body"
     searchText: string
   }>
-}): Promise<void> {
-  await withDbTransaction(async (trx) => {
-    if (params.currentStagedVersion > 0) {
+}): Promise<{ indexVersion: number } | null> {
+  return withDbTransaction(async (trx) => {
+    const lockedItem = await trx
+      .selectFrom("memoryItems")
+      .select(["activeIndexVersion", "stagedIndexVersion"])
+      .where("id", "=", params.memoryItemId)
+      .forUpdate()
+      .executeTakeFirst()
+    if (!lockedItem) return null
+
+    const currentActiveVersion = Number(lockedItem.activeIndexVersion || 0)
+    const currentStagedVersion = Number(lockedItem.stagedIndexVersion || 0)
+    const nextIndexVersion =
+      Math.max(currentActiveVersion, currentStagedVersion) + 1
+    const shouldStageNextVersion = currentActiveVersion > 0
+    const nextActiveVersion = shouldStageNextVersion
+      ? currentActiveVersion
+      : nextIndexVersion
+    const nextStagedVersion = shouldStageNextVersion ? nextIndexVersion : null
+
+    if (currentStagedVersion > 0) {
       // Index churn: route the physical delete through the SECURITY DEFINER fn
       // (sd_reject_delete forbids a naked DELETE on this persistent child table).
-      await sql`SELECT sd_replace_memory_item_chunks(${params.memoryItemId}::uuid, ${params.currentStagedVersion}::int)`.execute(
+      await sql`SELECT sd_replace_memory_item_chunks(${params.memoryItemId}::uuid, ${currentStagedVersion}::int)`.execute(
         trx
       )
     }
@@ -369,7 +383,7 @@ export async function commitMemoryItemLexicalRebuild(params: {
           id: crypto.randomUUID(),
           memoryItemId: params.memoryItemId,
           workspaceId: params.workspaceId,
-          indexVersion: params.nextIndexVersion,
+          indexVersion: nextIndexVersion,
           chunkIndex: spec.chunkIndex,
           chunkKind: spec.chunkKind,
           searchText: spec.searchText,
@@ -389,8 +403,8 @@ export async function commitMemoryItemLexicalRebuild(params: {
       .set({
         searchText: params.searchText,
         indexStatus: "lexical_ready",
-        activeIndexVersion: params.nextActiveVersion,
-        stagedIndexVersion: params.nextStagedVersion,
+        activeIndexVersion: nextActiveVersion,
+        stagedIndexVersion: nextStagedVersion,
         embeddingModel: "",
         embeddingDim: null,
         indexedAt: null,
@@ -398,6 +412,8 @@ export async function commitMemoryItemLexicalRebuild(params: {
       })
       .where("id", "=", params.memoryItemId)
       .execute()
+
+    return { indexVersion: nextIndexVersion }
   })
 }
 
@@ -516,9 +532,9 @@ export async function commitMemoryItemIndexOutcome(params: {
   embeddingModel: string
   embeddingDim: number | null
   indexError?: string | null
-}): Promise<void> {
-  await withDbTransaction(async (trx) => {
-    await trx
+}): Promise<boolean> {
+  return withDbTransaction(async (trx) => {
+    let updateQuery = trx
       .updateTable("memoryItems")
       .set({
         activeIndexVersion: params.targetIndexVersion,
@@ -533,7 +549,23 @@ export async function commitMemoryItemIndexOutcome(params: {
             : null,
       })
       .where("id", "=", params.memoryItemId)
-      .execute()
+
+    updateQuery =
+      params.stagedIndexVersion > 0
+        ? updateQuery.where(
+            "stagedIndexVersion",
+            "=",
+            params.targetIndexVersion
+          )
+        : updateQuery
+            .where("stagedIndexVersion", "is", null)
+            .where("activeIndexVersion", "=", params.targetIndexVersion)
+
+    const updateResult = await updateQuery.executeTakeFirst()
+    const updated = Number(updateResult.numUpdatedRows ?? 0) > 0
+    if (!updated) {
+      return false
+    }
 
     if (
       params.stagedIndexVersion > 0 &&
@@ -544,6 +576,8 @@ export async function commitMemoryItemIndexOutcome(params: {
         trx
       )
     }
+
+    return true
   })
 }
 

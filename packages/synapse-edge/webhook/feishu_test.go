@@ -87,6 +87,28 @@ func TestVerifyFailClosedAndReplayWindow(t *testing.T) {
 		}
 	})
 
+	t.Run("missing_nonce_rejected", func(t *testing.T) {
+		err := v.Verify(makeHeaders(0, "", ""), body)
+		if !errors.Is(err, ErrMissingHeader) {
+			t.Fatalf("expected ErrMissingHeader for empty nonce, got %v", err)
+		}
+	})
+
+	t.Run("replayed_nonce_rejected_until_expiry", func(t *testing.T) {
+		hdrs := makeHeaders(0, "replay-nonce", "")
+		if err := v.Verify(hdrs, body); err != nil {
+			t.Fatalf("first verify failed: %v", err)
+		}
+		if err := v.Verify(hdrs, body); !errors.Is(err, ErrReplayDetected) {
+			t.Fatalf("expected ErrReplayDetected on replay, got %v", err)
+		}
+		// Advance past replay window; reusing a nonce with a fresh timestamp is allowed once expired.
+		now = now.Add(DefaultMaxSkew + 1*time.Second)
+		if err := v.Verify(makeHeaders(0, "replay-nonce", ""), body); err != nil {
+			t.Fatalf("expected expired nonce to be accepted with fresh timestamp, got %v", err)
+		}
+	})
+
 	t.Run("empty_secret_fails_closed", func(t *testing.T) {
 		emptyVerifier := NewVerifier(Config{Secret: ""})
 		err := emptyVerifier.Verify(makeHeaders(0, "n8", ""), body)

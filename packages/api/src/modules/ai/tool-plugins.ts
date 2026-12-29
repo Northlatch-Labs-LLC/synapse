@@ -107,12 +107,13 @@ function coerceCallableReturn(
  * returned as model-actionable tool errors so the model can recover in-round.
  */
 export async function executeCallableTools(
-  toolCalls: ToolCall[]
+  toolCalls: ToolCall[],
+  activeToolNames?: ReadonlySet<string>
 ): Promise<ToolResult[]> {
   const results: ToolResult[] = []
   for (const tc of toolCalls) {
     const plugin = registry.get(tc.toolName)
-    if (!plugin) {
+    if (!plugin || (activeToolNames && !activeToolNames.has(tc.toolName))) {
       results.push({
         toolCallId: tc.callId,
         providerCallId: tc.providerCallId,

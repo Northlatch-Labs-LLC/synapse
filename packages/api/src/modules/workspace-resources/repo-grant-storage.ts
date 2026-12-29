@@ -323,7 +323,7 @@ export async function insertWorkspaceResourceGrantRequest(
     run,
     input.workspaceResourceId
   )
-  if (!resource) {
+  if (!resource || resource.workspaceId !== input.workspaceId) {
     throw new Error("workspace resource not found")
   }
   const ownerImplicitContactVisible =

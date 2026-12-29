@@ -179,11 +179,23 @@ class _SharedBackend:
                 if self._backend.backend_env is not None
                 else {}
             )
-            self._proc = subprocess.Popen(self._backend.command, env=env)
-            if self._backend.backend_ready_probe is not None:
-                # The shared backend's readiness URL is fixed (port baked into
-                # command); probe via its declared url if a probe is provided.
-                ReadinessProbe().wait(self._backend.url or "")
+            proc = subprocess.Popen(self._backend.command, env=env)
+            try:
+                if self._backend.backend_ready_probe is not None:
+                    # The shared backend's readiness URL is fixed (port baked into
+                    # command); probe via its declared url if a probe is provided.
+                    ok = ReadinessProbe().wait(
+                        self._backend.url or "", is_alive=lambda: proc.poll() is None
+                    )
+                    if not ok:
+                        raise BackendPoolExhausted(
+                            f"shared backend {self._backend.url!r} failed to become ready"
+                        )
+            except BaseException:
+                with _suppress():
+                    self._supervisor.terminate(proc)
+                raise
+            self._proc = proc
 
     def stop(self) -> None:
         with self._lock:
@@ -239,6 +251,7 @@ class GenericProxyAdapter:
 
         allocator = self._require_allocator()
         port = allocator.acquire()
+        proc = None
         try:
             # Materialize a real cookie/credential string to the backend's file
             # (IgnoreCred backends receive creds via file, not header).
@@ -260,8 +273,6 @@ class GenericProxyAdapter:
                 ready_url, is_alive=lambda: proc.poll() is None
             )
             if not ok:
-                self._supervisor.terminate(proc)
-                allocator.release(port)
                 raise BackendPoolExhausted(
                     f"backend on port {port} failed to become ready"
                 )
@@ -276,6 +287,9 @@ class GenericProxyAdapter:
                 extra={"proc": proc},
             )
         except BaseException:
+            if proc is not None:
+                with _suppress():
+                    self._supervisor.terminate(proc)
             allocator.release(port)
             raise
 

@@ -30,7 +30,7 @@ test("URL-verification signature is deterministic", () => {
 test("URL-verification + business-event sign/verify roundtrip with same seed", () => {
   // Sign as if we were the platform: encode timestamp + raw body with
   // the same algorithm so our verifier accepts it.
-  const ts = "1725442341"
+  const ts = String(Math.floor(Date.now() / 1000))
   const body = '{"op":0,"t":"C2C_MESSAGE_CREATE","s":1,"d":{}}'
   // signEd25519UrlVerification works for arbitrary (event_ts, plain_token)
   // pairs; signature is over event_ts+plain_token. Reuse with
@@ -49,8 +49,28 @@ test("URL-verification + business-event sign/verify roundtrip with same seed", (
   assert.equal(ok, true)
 })
 
+test("verify fails when timestamp skew exceeds 300s", () => {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const body = '{"op":0,"d":{"a":1}}'
+  for (const offset of [-301, 301]) {
+    const ts = String(nowSec + offset)
+    const sigHex = signEd25519UrlVerification({
+      secret: SECRET,
+      plainToken: body,
+      eventTs: ts,
+    })
+    const ok = verifyEd25519BusinessEvent({
+      secret: SECRET,
+      signatureHex: sigHex,
+      signatureTimestamp: ts,
+      rawBody: body,
+    })
+    assert.equal(ok, false)
+  }
+})
+
 test("verify fails when raw body is tampered", () => {
-  const ts = "1725442341"
+  const ts = String(Math.floor(Date.now() / 1000))
   const body = '{"op":0,"d":{"a":1}}'
   const sigHex = signEd25519UrlVerification({
     secret: SECRET,

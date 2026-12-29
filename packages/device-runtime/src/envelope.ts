@@ -45,6 +45,10 @@ export function createInMemoryEnvelopeVerifier(
       if (entry.expiresAt < cutoff) replay.delete(attemptId)
       if (replay.size <= capacity) return
     }
+    for (const attemptId of replay.keys()) {
+      replay.delete(attemptId)
+      if (replay.size <= capacity) return
+    }
   }
 
   return {
