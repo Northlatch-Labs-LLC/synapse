@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { Suspense, useEffect, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft } from "lucide-react"
 import type {
@@ -13,7 +13,7 @@ import { api } from "@/lib/api"
 import PluginInstallationWorkbench from "../plugin-installation-workbench"
 import PluginHeroCard from "../plugin-hero-card"
 
-export default function PluginDetailPage() {
+function PluginDetailContent() {
   const params = useParams<{ pluginId: string }>()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -23,6 +23,7 @@ export default function PluginDetailPage() {
     PluginInstallationDetailView[]
   >([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const pluginId = params.pluginId
   const selectedInstallationId = searchParams.get("installationId")
 
@@ -33,6 +34,7 @@ export default function PluginDetailPage() {
     const load = async () => {
       try {
         setLoading(true)
+        setError(null)
         const [pluginData, installData] = await Promise.all([
           api.getMarketplacePlugin(pluginId),
           api.getInstallations(workspaceId, { pluginId }),
@@ -40,6 +42,11 @@ export default function PluginDetailPage() {
         if (cancelled) return
         setPlugin(pluginData)
         setInstallations(installData)
+      } catch (err) {
+        if (cancelled) return
+        setError(
+          err instanceof Error ? err.message : "Failed to load plugin details."
+        )
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -55,6 +62,25 @@ export default function PluginDetailPage() {
     return (
       <div className="py-16 text-center text-sm text-muted-foreground">
         Loading plugin details...
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="space-y-4">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => router.push("/dashboard/plugins")}
+        >
+          <ArrowLeft data-icon="inline-start" />
+          Back
+        </Button>
+        <div className="rounded-3xl border border-destructive/30 bg-destructive/5 p-10 text-center text-sm text-destructive">
+          {error}
+        </div>
       </div>
     )
   }
@@ -120,5 +146,19 @@ export default function PluginDetailPage() {
         />
       </div>
     </div>
+  )
+}
+
+export default function PluginDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-16 text-center text-sm text-muted-foreground">
+          Loading plugin details...
+        </div>
+      }
+    >
+      <PluginDetailContent />
+    </Suspense>
   )
 }

@@ -953,22 +953,35 @@ export async function nudgeSessionAfterWakeup(
 }
 
 export async function enqueueSessionWakeup(params: EnqueueSessionWakeupParams) {
-  const session = await getSession(params.sessionId)
-  if (!session) {
+  const initialSession = await getSession(params.sessionId)
+  if (!initialSession) {
     throw new Error(`Session ${params.sessionId} not found`)
   }
-  if (session.status === "closed") {
+  if (initialSession.status === "closed") {
     throw new Error(`Session ${params.sessionId} is closed`)
   }
 
+  // Insert the wakeup row BEFORE re-reading session.status so a turn that
+  // finishes concurrently either sees the committed wakeup row during its
+  // end-of-turn drain OR has already transitioned to idle/blocked when we
+  // re-read `currentSession` below and nudge it.
   const { created, reusedExistingWakeup } =
     await repo.insertSessionWakeupRowDefault(params)
 
-  if (reusedExistingWakeup) {
+  const currentSession = await getSession(params.sessionId)
+  if (!currentSession || currentSession.status === "closed") {
     return created
   }
 
-  await nudgeSessionAfterWakeup(params, session)
+  if (
+    reusedExistingWakeup &&
+    currentSession.status !== "idle" &&
+    currentSession.status !== "blocked"
+  ) {
+    return created
+  }
+
+  await nudgeSessionAfterWakeup(params, currentSession)
 
   return created
 }

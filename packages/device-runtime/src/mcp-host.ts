@@ -511,9 +511,48 @@ export function createInMemoryMcpHost(
         )
         return
       }
+      const MAX_BODY_BYTES = 10 * 1024 * 1024
+      const contentLengthHeader = req.headers["content-length"]
+      if (contentLengthHeader) {
+        const declared = Number(contentLengthHeader)
+        if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+          res.statusCode = 413
+          res.setHeader("content-type", "application/json")
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32600, message: "request body too large" },
+            })
+          )
+          req.destroy()
+          return
+        }
+      }
       const chunks: Buffer[] = []
-      req.on("data", (c: Buffer) => chunks.push(c))
+      let totalBytes = 0
+      let aborted = false
+      req.on("data", (c: Buffer) => {
+        if (aborted) return
+        totalBytes += c.length
+        if (totalBytes > MAX_BODY_BYTES) {
+          aborted = true
+          res.statusCode = 413
+          res.setHeader("content-type", "application/json")
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32600, message: "request body too large" },
+            })
+          )
+          req.destroy()
+          return
+        }
+        chunks.push(c)
+      })
       req.on("end", () => {
+        if (aborted) return
         ;(async () => {
           const parsed = parseMcpHostRequestBody(
             Buffer.concat(chunks).toString("utf8")
@@ -550,6 +589,7 @@ export function createInMemoryMcpHost(
         })
       })
     })
+    server.requestTimeout = 30_000
     await new Promise<void>((resolve, reject) => {
       server!.once("error", reject)
       server!.listen(port, host, () => {

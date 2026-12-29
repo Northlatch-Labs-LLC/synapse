@@ -100,7 +100,7 @@ services:
     stop_grace_period: 30s
     logging: *default-logging
     env_file:
-      - /data/synapse/.env
+      - ${SYNAPSE_ENV_FILE:-/data/synapse/.env}
     environment:
       DATABASE_URL: postgresql://synapse:${POSTGRES_PASSWORD}@postgres:5432/synapse
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
@@ -184,6 +184,7 @@ services:
         NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:?required}
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?required}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:?required}
+        NEXT_PUBLIC_DESIGN_MOCK: ${NEXT_PUBLIC_DESIGN_MOCK:-0}
         API_PROXY_ORIGIN: http://api:3001
     image: localhost:5000/northlatch/synapse-web:0.28.0-gf1
     container_name: synapse-web
@@ -194,6 +195,7 @@ services:
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:?required}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?required}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:?required}
+      NEXT_PUBLIC_DESIGN_MOCK: ${NEXT_PUBLIC_DESIGN_MOCK:-0}
       API_PROXY_ORIGIN: http://api:3001
     labels:
       - traefik.enable=true

@@ -27,6 +27,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_OCR_BYTES = int(os.environ.get("TESSERACT_MAX_IMAGE_BYTES", str(20 * 1024 * 1024)))
 MAX_DOC_BYTES = int(os.environ.get("DOCEXTRACT_MAX_BYTES", str(40 * 1024 * 1024)))
+MAX_UNCOMPRESSED_BYTES = int(
+    os.environ.get(
+        "DOCEXTRACT_MAX_UNCOMPRESSED_BYTES",
+        str(max(MAX_DOC_BYTES * 4, 64 * 1024 * 1024)),
+    )
+)
+SOCKET_TIMEOUT_S = float(os.environ.get("SIDECAR_SOCKET_TIMEOUT_S", "30"))
 DOCEXTRACT_VERSION = (
     os.environ.get("TIKA_VERSION") or os.environ.get("DOCEXTRACT_VERSION") or "3.0.0"
 ).strip() or "3.0.0"
@@ -50,19 +57,26 @@ def _json_resp(handler: BaseHTTPRequestHandler, code: int, payload: dict) -> Non
     handler.wfile.write(raw)
 
 
-def _read_json(handler: BaseHTTPRequestHandler, limit: int) -> dict | None:
+def _read_json(handler: BaseHTTPRequestHandler, limit: int) -> tuple[dict | None, int, str]:
     try:
         length = int(handler.headers.get("Content-Length", "0"))
     except ValueError:
-        return None
-    if length < 0 or length > limit:
-        return None
-    body = handler.rfile.read(length) if length else b"{}"
+        return None, 400, "invalid Content-Length"
+    if length < 0:
+        return None, 400, "invalid Content-Length"
+    if length > limit:
+        return None, 413, "payload too large"
+    try:
+        body = handler.rfile.read(length) if length else b"{}"
+    except TimeoutError:
+        return None, 408, "request timeout"
     try:
         parsed = json.loads(body.decode("utf-8"))
-        return parsed if isinstance(parsed, dict) else None
+        if not isinstance(parsed, dict):
+            return None, 400, "invalid json"
+        return parsed, 200, ""
     except Exception:
-        return None
+        return None, 400, "invalid json"
 
 
 def _available_tess_langs() -> set[str]:
@@ -115,6 +129,8 @@ def _decode_payload(data: dict | None, field: str, max_bytes: int) -> tuple[byte
 
 
 class OcrHandler(BaseHTTPRequestHandler):
+    timeout = SOCKET_TIMEOUT_S
+
     def log_message(self, fmt: str, *args) -> None:
         pass
 
@@ -139,7 +155,12 @@ class OcrHandler(BaseHTTPRequestHandler):
             return
         # Allow slightly above base64 expansion so decoded bytes > MAX_OCR_BYTES
         # return 413 instead of a generic 400 from _read_json.
-        data = _read_json(self, limit=int(MAX_OCR_BYTES * 1.45) + 65536)
+        data, err_code, err_msg = _read_json(
+            self, limit=int(MAX_OCR_BYTES * 1.45) + 65536
+        )
+        if data is None:
+            _json_resp(self, err_code, {"error": err_msg})
+            return
         raw, err_code, err_msg = _decode_payload(data, "image_base64", MAX_OCR_BYTES)
         if raw is None:
             _json_resp(self, err_code, {"error": err_msg})
@@ -183,11 +204,36 @@ class OcrHandler(BaseHTTPRequestHandler):
             _ocr_sem.release()
 
 
+class _ZipSizeExceeded(ValueError):
+    pass
+
+
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile, name: str, remaining: int
+) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > remaining:
+        raise _ZipSizeExceeded("uncompressed document exceeds size limit")
+    chunks: list[bytes] = []
+    read_bytes = 0
+    with zf.open(info, "r") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            read_bytes += len(chunk)
+            if read_bytes > remaining:
+                raise _ZipSizeExceeded("uncompressed document exceeds size limit")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _extract_docx(path: str) -> tuple[str, int]:
     with zipfile.ZipFile(path, "r") as zf:
         if "word/document.xml" not in zf.namelist():
             return "", 0
-        root = ET.fromstring(zf.read("word/document.xml"))
+        raw = _read_zip_member_bounded(zf, "word/document.xml", MAX_UNCOMPRESSED_BYTES)
+        root = ET.fromstring(raw)
     paras = []
     for elem in root.iter():
         tag = elem.tag.split("}")[-1]
@@ -203,12 +249,15 @@ def _extract_docx(path: str) -> tuple[str, int]:
 def _extract_epub(path: str) -> tuple[str, int]:
     chunks = []
     pages = 0
+    remaining = MAX_UNCOMPRESSED_BYTES
     with zipfile.ZipFile(path, "r") as zf:
         names = sorted(
             n for n in zf.namelist() if n.lower().endswith((".xhtml", ".html", ".htm"))
         )
         for n in names:
-            raw = zf.read(n).decode("utf-8", errors="ignore")
+            member_bytes = _read_zip_member_bounded(zf, n, remaining)
+            remaining -= len(member_bytes)
+            raw = member_bytes.decode("utf-8", errors="ignore")
             cleaned = re.sub(
                 r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.S | re.I
             )
@@ -287,6 +336,8 @@ def _extract_document(raw: bytes, mime: str, filename: str) -> tuple[int, dict]:
                 "engine": "tika",
                 "version": DOCEXTRACT_VERSION,
             }
+        except _ZipSizeExceeded:
+            return 413, {"error": "uncompressed docx too large"}
         except (zipfile.BadZipFile, ET.ParseError):
             return 422, {"error": "corrupt docx"}
         finally:
@@ -312,6 +363,8 @@ def _extract_document(raw: bytes, mime: str, filename: str) -> tuple[int, dict]:
                 "engine": "tika",
                 "version": DOCEXTRACT_VERSION,
             }
+        except _ZipSizeExceeded:
+            return 413, {"error": "uncompressed epub too large"}
         except zipfile.BadZipFile:
             return 422, {"error": "corrupt epub"}
         finally:
@@ -347,6 +400,8 @@ def _extract_document(raw: bytes, mime: str, filename: str) -> tuple[int, dict]:
 
 
 class DocExtractHandler(BaseHTTPRequestHandler):
+    timeout = SOCKET_TIMEOUT_S
+
     def log_message(self, fmt: str, *args) -> None:
         pass
 
@@ -369,7 +424,12 @@ class DocExtractHandler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] != "/extract":
             _json_resp(self, 404, {"error": "not found"})
             return
-        data = _read_json(self, limit=int(MAX_DOC_BYTES * 1.45) + 65536)
+        data, err_code, err_msg = _read_json(
+            self, limit=int(MAX_DOC_BYTES * 1.45) + 65536
+        )
+        if data is None:
+            _json_resp(self, err_code, {"error": err_msg})
+            return
         raw, err_code, err_msg = _decode_payload(data, "content_base64", MAX_DOC_BYTES)
         if raw is None:
             _json_resp(self, err_code, {"error": err_msg})

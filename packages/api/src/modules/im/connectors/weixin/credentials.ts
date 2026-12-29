@@ -24,6 +24,14 @@ export function extractWeixinCredentials(
   const token = nonEmpty(credentials?.token)
   if (!token) errors.push("token is required")
   const baseUrl = nonEmpty(config?.baseUrl) || DEFAULT_WEIXIN_BASE_URL
+  try {
+    const parsed = new URL(baseUrl)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      errors.push("baseUrl must use http: or https:")
+    }
+  } catch {
+    errors.push("baseUrl must be a valid URL")
+  }
   if (errors.length > 0) return { errors }
   return { credentials: { token: token!, baseUrl }, errors: [] }
 }

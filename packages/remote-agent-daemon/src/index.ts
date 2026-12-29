@@ -352,6 +352,7 @@ class DaemonSupervisor {
   private ws: WebSocket | null = null
   private readonly agents = new Map<string, ManagedRemoteAgent>()
   private machineId: string | null = null
+  private consecutiveAuthErrors = 0
 
   constructor(private readonly config: DaemonConfig) {}
 
@@ -370,10 +371,21 @@ class DaemonSupervisor {
           error: error instanceof Error ? error.message : String(error),
         })
       }
+      const retryInMs =
+        this.consecutiveAuthErrors > 0
+          ? Math.min(
+              60_000,
+              DEFAULT_RECONNECT_MS *
+                2 ** Math.min(this.consecutiveAuthErrors, 5)
+            )
+          : DEFAULT_RECONNECT_MS
       log("warn", "daemon", "Disconnected from server, retrying", {
-        retryInMs: DEFAULT_RECONNECT_MS,
+        retryInMs,
+        ...(this.consecutiveAuthErrors > 0
+          ? { consecutiveAuthErrors: this.consecutiveAuthErrors }
+          : {}),
       })
-      await sleep(DEFAULT_RECONNECT_MS)
+      await sleep(retryInMs)
     }
   }
 
@@ -458,6 +470,7 @@ class DaemonSupervisor {
         }
 
         if (message?.type === "connected") {
+          this.consecutiveAuthErrors = 0
           this.machineId = message.machineId
           const runtimeCatalog = [
             (
@@ -479,8 +492,10 @@ class DaemonSupervisor {
         }
 
         if (message?.type === "auth_error") {
+          this.consecutiveAuthErrors += 1
           log("error", "daemon", "Server rejected machine session", {
             message: message.message,
+            consecutiveAuthErrors: this.consecutiveAuthErrors,
           })
           try {
             ws.close(1008, message.message)
@@ -1182,9 +1197,11 @@ class ManagedRemoteAgent {
       } catch {}
       this.runtimes.delete(conversationId)
     }
-    // All runtimes are gone → drop every stashed carrier so the map cannot
-    // grow across reconnects or leak a stale trace into a future turn.
+    // All runtimes are gone → drop every stashed carrier and pending task/plan
+    // state so maps cannot grow across reconnects or leak stale state.
     this.deliveryCarriers.clear()
+    this.pendingTasks.clear()
+    this.latestPlanByConversation.clear()
     this.publishStatus({
       conversationId: null,
       state: "offline",
@@ -1440,6 +1457,12 @@ class ManagedRemoteAgent {
       ),
       onClosed: this.turns.scoped((conversationId: string, reason: string) => {
         this.runtimes.delete(conversationId)
+        this.latestPlanByConversation.delete(conversationId)
+        for (const [taskId, task] of this.pendingTasks) {
+          if (task.conversationId === conversationId) {
+            this.pendingTasks.delete(taskId)
+          }
+        }
         // A runtime close is conversation-wide (the subprocess is gone, so no
         // queued successor turn survives): drain + fail-report EVERY epoch's
         // still-pending deliveries so the retry worker reschedules them (they

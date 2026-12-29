@@ -41,6 +41,7 @@ import { workspaceMiddleware } from "../../infrastructure/middleware/workspace.j
 import { appRoute, wireRoute } from "../../infrastructure/http/route.js"
 import { requireRequestAction } from "../access/guards.js"
 import {
+  AutomationDomainError,
   archiveAutomationEventSource,
   createAutomationEventSource,
   createAutomationRule,
@@ -143,6 +144,17 @@ async function enqueueAutomationExecutions(executionIds: string[]) {
 
 export default async function automationController(app: FastifyInstance) {
   const protectedPreHandler = [authMiddleware, workspaceMiddleware]
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof AutomationDomainError) {
+      return reply.status(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+        ...(error.issues ? { issues: error.issues } : {}),
+      })
+    }
+    throw error
+  })
 
   appRoute(
     app,
@@ -508,27 +520,13 @@ export default async function automationController(app: FastifyInstance) {
         return
       }
       const workspaceMemberId = (request as any).workspaceMember!.id as string
-      try {
-        const automation = await createAutomationRule(
-          workspaceId,
-          { kind: "workspace_member", workspaceMemberId },
-          body
-        )
-        reply.status(201)
-        return automation
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          (error as Error & { statusCode?: number }).statusCode === 400
-        ) {
-          reply.status(400).send({
-            error: error.message,
-            issues: (error as Error & { issues?: unknown }).issues || [],
-          })
-          return
-        }
-        throw error
-      }
+      const automation = await createAutomationRule(
+        workspaceId,
+        { kind: "workspace_member", workspaceMemberId },
+        body
+      )
+      reply.status(201)
+      return automation
     }
   )
 
@@ -587,27 +585,12 @@ export default async function automationController(app: FastifyInstance) {
 
       const body = sharedAutomationUpdateInputSchema.parse(request.body)
       const workspaceMemberId = (request as any).workspaceMember!.id as string
-      try {
-        const automation = await updateAutomationRule(
-          workspaceId,
-          automationId,
-          { workspaceMemberId },
-          body
-        )
-        return automation
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          (error as Error & { statusCode?: number }).statusCode === 400
-        ) {
-          reply.status(400).send({
-            error: error.message,
-            issues: (error as Error & { issues?: unknown }).issues || [],
-          })
-          return
-        }
-        throw error
-      }
+      return updateAutomationRule(
+        workspaceId,
+        automationId,
+        { workspaceMemberId },
+        body
+      )
     }
   )
 

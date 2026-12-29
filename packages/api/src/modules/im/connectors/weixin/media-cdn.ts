@@ -13,7 +13,8 @@
  */
 
 import crypto from "node:crypto"
-import { postWeixinJson } from "./client.js"
+import { ssrfSafeDispatcher } from "../../../../infrastructure/storage/ssrf.js"
+import { assertPublicWeixinUrl, postWeixinJson } from "./client.js"
 import {
   buildWeixinBaseInfo,
   WEIXIN_ENDPOINTS,
@@ -92,6 +93,7 @@ async function getUploadUrl(params: {
 }
 
 const CDN_UPLOAD_MAX_RETRIES = 3
+const CDN_UPLOAD_TIMEOUT_MS = 60_000
 
 async function uploadCiphertextToCdn(params: {
   ciphertext: Buffer
@@ -113,6 +115,9 @@ async function uploadCiphertextToCdn(params: {
     )
   }
 
+  await assertPublicWeixinUrl(cdnUrl, "Weixin CDN upload URL")
+  const dispatcher = ssrfSafeDispatcher()
+
   let lastError: unknown
   for (let attempt = 1; attempt <= CDN_UPLOAD_MAX_RETRIES; attempt++) {
     try {
@@ -120,7 +125,9 @@ async function uploadCiphertextToCdn(params: {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
         body: new Uint8Array(ciphertext),
-      })
+        signal: AbortSignal.timeout(CDN_UPLOAD_TIMEOUT_MS),
+        dispatcher,
+      } as RequestInit & { dispatcher: typeof dispatcher })
       if (res.status >= 400 && res.status < 500) {
         const msg = res.headers.get("x-error-message") ?? (await res.text())
         // Client errors won't succeed on retry — surface immediately.

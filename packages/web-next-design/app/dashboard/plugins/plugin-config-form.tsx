@@ -307,30 +307,68 @@ function ConnectControl({
   const connect = async () => {
     setPhase("connecting")
     try {
-      const session = await api.startPluginAuth(
+      const startRes = (await api.startPluginAuth(
         workspaceId,
         plugin.id,
         bindingKey
-      )
+      )) as {
+        session?: Awaited<ReturnType<typeof api.startPluginAuth>>
+      } & Awaited<ReturnType<typeof api.startPluginAuth>>
+      const session = startRes.session ?? startRes
       if (session.challenge?.kind === "qr_code") {
         const url =
           session.challenge.qrUrl ?? `https://app.synapse/connect/${plugin.id}`
         setQr(await QRCode.toDataURL(url, { width: 160, margin: 1 }))
       }
+      if (pollRef.current) {
+        clearInterval(pollRef.current)
+        pollRef.current = null
+      }
       // poll until the session completes
       pollRef.current = setInterval(async () => {
-        const s = await api.getPluginAuthSession(workspaceId, session.id)
-        if (s.status === "completed") {
-          if (pollRef.current) clearInterval(pollRef.current)
-          onSet({
-            isConfigured: true,
-            authConnectionId: s.authConnectionId,
-            accountDisplayName: (s.resultPreview as { displayName?: string })
-              ?.displayName,
-          })
+        try {
+          const pollRes = (await api.getPluginAuthSession(
+            workspaceId,
+            session.id
+          )) as {
+            session?: Awaited<ReturnType<typeof api.getPluginAuthSession>>
+          } & Awaited<ReturnType<typeof api.getPluginAuthSession>>
+          const s = pollRes.session ?? pollRes
+          if (s.status === "completed") {
+            if (pollRef.current) {
+              clearInterval(pollRef.current)
+              pollRef.current = null
+            }
+            onSet({
+              isConfigured: true,
+              authConnectionId: s.authConnectionId,
+              accountDisplayName: (s.resultPreview as { displayName?: string })
+                ?.displayName,
+            })
+            setPhase("idle")
+            setQr(null)
+            toast.success("已连接")
+          } else if (
+            s.status === "failed" ||
+            s.status === "expired" ||
+            s.status === "consumed"
+          ) {
+            if (pollRef.current) {
+              clearInterval(pollRef.current)
+              pollRef.current = null
+            }
+            setPhase("idle")
+            setQr(null)
+            toast.error("连接失败")
+          }
+        } catch {
+          if (pollRef.current) {
+            clearInterval(pollRef.current)
+            pollRef.current = null
+          }
           setPhase("idle")
           setQr(null)
-          toast.success("已连接")
+          toast.error("连接失败")
         }
       }, 1500)
     } catch {

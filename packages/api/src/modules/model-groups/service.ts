@@ -381,14 +381,6 @@ export async function updateModelGroup(
 ): Promise<ModelGroupDetailRecord> {
   const group = await getGroupRow(groupId)
 
-  if (data.isDefault === true && data.isActive !== false) {
-    await clearExistingDefault(
-      group.ownerType,
-      group.ownerWorkspaceId,
-      group.ownerWorkspaceMemberId
-    )
-  }
-
   const updateData: Record<string, unknown> = {}
 
   if (data.name !== undefined) {
@@ -413,8 +405,16 @@ export async function updateModelGroup(
     updateData.isDefault = false
   }
 
-  if (Object.keys(updateData).length === 1) {
+  if (Object.keys(updateData).length === 0) {
     return getModelGroup(groupId)
+  }
+
+  if (data.isDefault === true && data.isActive !== false) {
+    await clearExistingDefault(
+      group.ownerType,
+      group.ownerWorkspaceId,
+      group.ownerWorkspaceMemberId
+    )
   }
 
   const updatedRow = await repo.updateModelGroupRow(groupId, updateData)

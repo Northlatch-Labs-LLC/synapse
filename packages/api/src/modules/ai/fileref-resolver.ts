@@ -35,7 +35,8 @@ export function parseFileRefSegments(text: string): FileRefSegment[] {
  * Text segments pass through; ref segments are looked up in the DB.
  */
 export async function resolveFileRefSegments(
-  segments: FileRefSegment[]
+  segments: FileRefSegment[],
+  options?: { workspaceId?: string }
 ): Promise<CanonicalContentBlock[]> {
   const blocks: CanonicalContentBlock[] = []
 
@@ -47,7 +48,10 @@ export async function resolveFileRefSegments(
 
     // Look up file record in DB
     const file = await getFileRecord(seg.fileId)
-    if (file) {
+    if (
+      file &&
+      (!options?.workspaceId || file.workspaceId === options.workspaceId)
+    ) {
       blocks.push(toCanonicalFileRefBlock(file))
     } else {
       blocks.push(textBlock(`[File not found: ${seg.fileId}]`))

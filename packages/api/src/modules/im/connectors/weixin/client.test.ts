@@ -28,7 +28,7 @@ function withFetchStub(
 
 function request() {
   return {
-    baseUrl: "https://weixin.example/",
+    baseUrl: "https://1.1.1.1/",
     endpoint: "/ilink/bot/getupdates",
     body: { get_updates_buf: "cursor-1", base_info: {} },
     token: "TOKEN",
@@ -55,10 +55,7 @@ test(
         get_updates_buf: "cursor-2",
       })
       assert.equal(captured.length, 1)
-      assert.equal(
-        captured[0]!.url,
-        "https://weixin.example/ilink/bot/getupdates"
-      )
+      assert.equal(captured[0]!.url, "https://1.1.1.1/ilink/bot/getupdates")
       assert.deepEqual(JSON.parse(captured[0]!.body), request().body)
     }
   )

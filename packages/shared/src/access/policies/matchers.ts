@@ -59,7 +59,15 @@ export function hasCompoundShellOperators(command: string): boolean {
     command.includes("||") ||
     command.includes(";") ||
     command.includes("|") ||
-    command.includes("\n")
+    command.includes("\n") ||
+    command.includes("\r") ||
+    command.includes("$(") ||
+    command.includes("`") ||
+    command.includes("<(") ||
+    command.includes(">(") ||
+    command.includes("&") ||
+    command.includes(">") ||
+    command.includes("<")
   )
 }
 
@@ -382,6 +390,7 @@ export function commandlinePolicyAllows(
         return commandPrefixMatches(grantedText, command) ? shellPolicy : null
       case "tool": {
         if (!grantedText) return null
+        if (hasCompoundShellOperators(command)) return null
         const head = command.trim().split(/\s+/)[0] ?? ""
         return head === grantedText ? shellPolicy : null
       }

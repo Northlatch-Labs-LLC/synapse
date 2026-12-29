@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { Suspense, useEffect, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft } from "lucide-react"
 import type {
@@ -20,7 +20,7 @@ import { api } from "@/lib/api"
 import InstallDialog from "../../install-dialog"
 import PluginHeroCard from "../../plugin-hero-card"
 
-export default function PluginInstallPage() {
+function PluginInstallContent() {
   const params = useParams<{ pluginId: string }>()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -29,6 +29,7 @@ export default function PluginInstallPage() {
   const [installation, setInstallation] =
     useState<PluginInstallationDetailView | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const pluginId = params.pluginId
   const reconfigureInstallationId = searchParams.get("reconfigure")
 
@@ -39,6 +40,7 @@ export default function PluginInstallPage() {
     const load = async () => {
       try {
         setLoading(true)
+        setError(null)
         const [pluginData, installationData] = await Promise.all([
           api.getMarketplacePlugin(pluginId),
           reconfigureInstallationId
@@ -48,6 +50,11 @@ export default function PluginInstallPage() {
         if (cancelled) return
         setPlugin(pluginData)
         setInstallation(installationData || null)
+      } catch (err) {
+        if (cancelled) return
+        setError(
+          err instanceof Error ? err.message : "Failed to load install flow."
+        )
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -64,6 +71,12 @@ export default function PluginInstallPage() {
       <div className="py-16 text-center text-sm text-muted-foreground">
         Loading install flow...
       </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="py-16 text-center text-sm text-destructive">{error}</div>
     )
   }
 
@@ -136,5 +149,19 @@ export default function PluginInstallPage() {
         </AppCardContent>
       </AppCard>
     </div>
+  )
+}
+
+export default function PluginInstallPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-16 text-center text-sm text-muted-foreground">
+          Loading install flow...
+        </div>
+      }
+    >
+      <PluginInstallContent />
+    </Suspense>
   )
 }

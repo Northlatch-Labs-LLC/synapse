@@ -463,9 +463,13 @@ pub(crate) fn open_nofollow(src: &Path) -> Result<fs::File, RpcError> {
 #[cfg(unix)]
 fn libc_o_nofollow() -> i32 {
     // Avoid taking a libc dependency just for this constant.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
-        0x20000 // O_NOFOLLOW on Linux
+        0o100000 // O_NOFOLLOW on Linux aarch64
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+    {
+        0o400000 // 0x20000 — O_NOFOLLOW on Linux x86_64
     }
     #[cfg(target_os = "macos")]
     {

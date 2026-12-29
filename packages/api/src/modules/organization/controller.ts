@@ -13,6 +13,7 @@ import { authMiddleware } from "../../infrastructure/middleware/auth.js"
 import { workspaceMiddleware } from "../../infrastructure/middleware/workspace.js"
 import { appRoute } from "../../infrastructure/http/route.js"
 import { requireRequestAction } from "../access/guards.js"
+import { PlanLimitReachedError, enforcePlanLimit } from "../billing/service.js"
 import { workspaceMemberSubject } from "../access/service.js"
 import type { AccessAction } from "../access/actions.js"
 import * as service from "./service.js"
@@ -176,6 +177,7 @@ export async function organizationController(app: FastifyInstance) {
         const { workspaceId, packageId } = request.params as WorkspaceParams & {
           packageId: string
         }
+        await enforcePlanLimit(workspaceId, "actors")
         const result = await service.installActorPackage({
           workspaceId,
           packageId,
@@ -195,6 +197,15 @@ export async function organizationController(app: FastifyInstance) {
         reply.status(201)
         return result
       } catch (error) {
+        if (error instanceof PlanLimitReachedError) {
+          reply.status(402).send({
+            error: error.message,
+            code: "plan_limit_reached",
+            limit: "actors",
+            currentPlan: error.currentPlan,
+          })
+          return undefined
+        }
         reply.status(400).send({
           error:
             error instanceof Error

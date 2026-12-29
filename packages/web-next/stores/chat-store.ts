@@ -2041,9 +2041,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     clearOutboxRetryTimer()
 
     const base = snapshot
+    const targetConversationId = get().selectedConversationId
     const result = await flushOutboxInternal(
       base,
-      get().selectedConversationId,
+      targetConversationId,
       get().loadedMessageItems
     )
 
@@ -2064,7 +2065,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       void queuePersistSnapshot(state.snapshot, merged)
       return createStateFromSnapshot(state, merged, {
         loadedMessageItems:
-          get().selectedConversationId === state.selectedConversationId
+          targetConversationId === state.selectedConversationId
             ? result.loadedMessageItems
             : state.loadedMessageItems,
       })
@@ -2220,9 +2221,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       })
 
       const outboxBase = get().snapshot ?? startSnapshot
+      const targetConversationId = get().selectedConversationId
       const outboxResult = await flushOutboxInternal(
         outboxBase,
-        get().selectedConversationId,
+        targetConversationId,
         get().loadedMessageItems
       )
       set((state) => {
@@ -2238,7 +2240,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         void queuePersistSnapshot(previous, merged)
         return createStateFromSnapshot(state, merged, {
           loadedMessageItems:
-            get().selectedConversationId === state.selectedConversationId
+            targetConversationId === state.selectedConversationId
               ? outboxResult.loadedMessageItems
               : state.loadedMessageItems,
         })

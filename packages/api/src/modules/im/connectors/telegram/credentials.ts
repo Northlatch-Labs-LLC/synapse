@@ -37,6 +37,16 @@ export function extractTelegramCredentials(
   const apiRoot = nonEmpty(raw.apiRoot)
 
   if (!botToken) errors.push("botToken is required")
+  if (apiRoot) {
+    try {
+      const parsed = new URL(apiRoot)
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        errors.push("apiRoot must use http: or https:")
+      }
+    } catch {
+      errors.push("apiRoot must be a valid URL")
+    }
+  }
   if (errors.length > 0) return { errors }
 
   const out: TelegramCredentials = { botToken: botToken! }

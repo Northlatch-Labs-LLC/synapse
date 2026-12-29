@@ -1,14 +1,13 @@
 "use client"
 
 // Spreadsheet preview (xlsx/xls/csv) via SheetJS: parse → first sheet → HTML
-// table, styled with Tailwind. Its own chunk, loaded only when a sheet is
-// previewed.
-import { useEffect, useRef, useState } from "react"
+// table rendered inside a sandboxed iframe. Its own chunk, loaded only when a
+// sheet is previewed.
+import { useEffect, useMemo, useRef, useState } from "react"
 import { read, utils } from "xlsx"
 import { Loader2 } from "lucide-react"
 
 export default function SheetView({ url }: { url: string }) {
-  const ref = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<"loading" | "done" | "error">("loading")
   const [sheets, setSheets] = useState<string[]>([])
   const [active, setActive] = useState(0)
@@ -17,7 +16,10 @@ export default function SheetView({ url }: { url: string }) {
   useEffect(() => {
     let cancelled = false
     fetch(url)
-      .then((r) => r.arrayBuffer())
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return r.arrayBuffer()
+      })
       .then((buf) => {
         if (cancelled) return
         const wb = read(buf)
@@ -31,11 +33,12 @@ export default function SheetView({ url }: { url: string }) {
     }
   }, [url])
 
-  useEffect(() => {
+  const srcDoc = useMemo(() => {
     const wb = wbRef.current
-    if (state !== "done" || !wb || !ref.current) return
+    if (state !== "done" || !wb) return ""
     const ws = wb.Sheets[wb.SheetNames[active]]
-    ref.current.innerHTML = ws ? utils.sheet_to_html(ws) : ""
+    const tableHtml = ws ? utils.sheet_to_html(ws) : ""
+    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:12px;background:#fff;color:#000;font:14px/1.4 system-ui,-apple-system,sans-serif;}table{border-collapse:collapse;}td,th{border:1px solid #e5e7eb;padding:4px 8px;white-space:nowrap;}</style></head><body>${tableHtml}</body></html>`
   }, [state, active, sheets])
 
   if (state === "loading")
@@ -71,9 +74,11 @@ export default function SheetView({ url }: { url: string }) {
           ))}
         </div>
       )}
-      <div
-        ref={ref}
-        className="min-h-0 flex-1 overflow-auto bg-white p-3 text-sm text-black [&_table]:border-collapse [&_td]:border [&_td]:border-gray-200 [&_td]:px-2 [&_td]:py-1 [&_td]:whitespace-nowrap"
+      <iframe
+        title="Spreadsheet preview"
+        sandbox=""
+        srcDoc={srcDoc}
+        className="min-h-0 w-full flex-1 border-0 bg-white"
       />
     </div>
   )

@@ -32,6 +32,10 @@ export interface SidecarOptions {
    * never raced by SIGKILL. Default 2000. Tests inject small values.
    */
   stopTermGraceMs?: number
+  /**
+   * Timeout (ms) for a single JSON-RPC request before rejecting. Default 60000.
+   */
+  requestTimeoutMs?: number
 }
 
 export interface SidecarHandle extends EventEmitter {
@@ -100,6 +104,26 @@ export function startSidecar(opts: SidecarOptions): SidecarHandle {
   ;(emitter as unknown as { stderr?: NodeJS.ReadableStream }).stderr =
     child.stderr ?? undefined
 
+  child.stdin?.on("error", (err) => {
+    sidecarLog.error("sidecar stdin error", {
+      error: err.message,
+      binary: opts.binaryPath,
+    })
+  })
+
+  child.on("error", (err) => {
+    exited = true
+    sidecarLog.error("sidecar process error", {
+      error: err.message,
+      binary: opts.binaryPath,
+    })
+    for (const [, p] of pending) {
+      p.reject(new Error(`sidecar error: ${err.message}`))
+    }
+    pending.clear()
+    emitter.emit("exit", null)
+  })
+
   child.on("exit", (code) => {
     exited = true
     // Fail every in-flight request so callers don't hang forever when the
@@ -118,7 +142,26 @@ export function startSidecar(opts: SidecarOptions): SidecarHandle {
         return
       }
       const id = String(nextId++)
-      pending.set(id, { resolve, reject })
+      const timeoutMs = opts.requestTimeoutMs ?? 60_000
+      const timer = setTimeout(() => {
+        if (pending.delete(id)) {
+          reject(
+            new Error(
+              `sidecar request '${method}' timed out after ${timeoutMs}ms`
+            )
+          )
+        }
+      }, timeoutMs)
+      pending.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer)
+          resolve(v)
+        },
+        reject: (e) => {
+          clearTimeout(timer)
+          reject(e)
+        },
+      })
       // Spread the active dispatch's {traceparent, tracestate?} carrier (§3c)
       // onto the frame so the sidecar (cua / fs-helper) can continue the same
       // trace for this RPC. Absent outside a dispatch → clean frame.

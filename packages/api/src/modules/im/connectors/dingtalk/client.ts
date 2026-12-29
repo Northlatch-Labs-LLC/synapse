@@ -46,6 +46,7 @@ const OTO_MESSAGES_BATCH_SEND_URL =
 // about to lapse isn't handed out and causes the very next request to fail.
 const TOKEN_REFRESH_LEAD_MS = 5 * 60 * 1000
 const DEFAULT_TOKEN_TTL_SECONDS = 7200
+const DINGTALK_HTTP_TIMEOUT_MS = 30_000
 
 interface CachedToken {
   token: string
@@ -83,6 +84,7 @@ export async function getAccessToken(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ appKey: clientId, appSecret: clientSecret }),
+    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
   })
   if (!resp.ok) {
     const body = await resp.text().catch(() => "")
@@ -125,7 +127,10 @@ export async function getOapiAccessToken(
     return cached.token
   }
   const url = `${OAPI_ACCESS_TOKEN_URL}?appkey=${encodeURIComponent(clientId)}&appsecret=${encodeURIComponent(clientSecret)}`
-  const resp = await fetch(url, { method: "GET" })
+  const resp = await fetch(url, {
+    method: "GET",
+    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
+  })
   if (!resp.ok) {
     const body = await resp.text().catch(() => "")
     throw new Error(
@@ -254,6 +259,7 @@ export async function sendViaSessionWebhook(
     method: "POST",
     headers,
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
   })
   const parsed = await readDingtalkProviderResponse(resp)
   return { httpOk: resp.ok, status: resp.status, body: parsed }
@@ -282,6 +288,7 @@ export async function sendGroupOpenApi(input: {
       msgParam: input.msgParam,
       ...(input.robotCode ? { robotCode: input.robotCode } : {}),
     }),
+    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
   })
   const parsed = await readDingtalkProviderResponse(resp)
   return { httpOk: resp.ok, status: resp.status, body: parsed }
@@ -306,6 +313,7 @@ export async function sendDirectOpenApi(input: {
       msgParam: input.msgParam,
       ...(input.robotCode ? { robotCode: input.robotCode } : {}),
     }),
+    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
   })
   const parsed = await readDingtalkProviderResponse(resp)
   return { httpOk: resp.ok, status: resp.status, body: parsed }

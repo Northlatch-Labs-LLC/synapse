@@ -1420,21 +1420,40 @@ export async function cancelTaskRequestByTaskId(taskId: string, note?: string) {
 }
 
 export async function cancelTaskRequest(taskId: string, note?: string) {
-  const existing = await getTaskRowById(taskId)
-  if (!existing) {
-    throw new Error("Task request not found")
-  }
-
-  if (!isOpenTaskLifecycle(existing.lifecycleStatus)) {
-    const current = await getTaskSummary(taskId)
-    if (!current) {
-      throw new Error("Failed to reload task request")
-    }
-    return current
-  }
-
-  const resolutionPayload = decodeTaskResolutionPayload(existing)
   const task = await withTaskTransaction(async (client) => {
+    const locked = await getTaskRowByIdForUpdate(taskId, client)
+    if (!locked) {
+      throw new Error("Task request not found")
+    }
+
+    if (!isOpenTaskLifecycle(locked.lifecycleStatus)) {
+      return presentTaskSummary(locked)
+    }
+
+    if (locked.kind === TASK_REQUEST_KIND.PLAN_APPROVAL) {
+      if (locked.remoteAgentRunId && locked.requesterRemoteAgentId) {
+        await clearRemoteAgentConversationContextOnResolve(client, {
+          remoteAgentId: locked.requesterRemoteAgentId,
+          conversationId: locked.conversationId,
+          approved: true,
+        })
+      } else if (locked.sessionId) {
+        const sessionRow = await findSessionPlanRowOn(client, locked.sessionId)
+        if (sessionRow && sessionRow.activePlanApprovalTaskId === locked.id) {
+          await updateSessionCollaboration(
+            {
+              sessionId: locked.sessionId,
+              collaborationMode: "default",
+              collaborationState: {},
+              activePlanApprovalTaskId: null,
+            },
+            client
+          )
+        }
+      }
+    }
+
+    const resolutionPayload = decodeTaskResolutionPayload(locked)
     await updateResolvedTaskRequestRow(client, taskId, {
       lifecycleStatus: "cancelled",
     })
@@ -2297,23 +2316,22 @@ export async function markRuntimeAuthorizationTaskSuperseded(
   taskId: string,
   note?: string
 ) {
-  const existing = await getTaskRowById(taskId)
-  if (!existing) {
-    throw new Error("Task request not found")
-  }
-  if (
-    existing.kind !== TASK_REQUEST_KIND.RUNTIME_AUTHORIZATION ||
-    !isOpenTaskLifecycle(existing.lifecycleStatus)
-  ) {
-    const current = await getTaskSummary(taskId)
-    if (!current) {
-      throw new Error("Failed to reload task request")
+  const { task, transitioned } = await withTaskTransaction(async (client) => {
+    const locked = await getTaskRowByIdForUpdate(taskId, client)
+    if (!locked) {
+      throw new Error("Task request not found")
     }
-    return current
-  }
+    if (
+      locked.kind !== TASK_REQUEST_KIND.RUNTIME_AUTHORIZATION ||
+      !isOpenTaskLifecycle(locked.lifecycleStatus)
+    ) {
+      return {
+        task: presentTaskSummary(locked),
+        transitioned: false,
+      }
+    }
 
-  const resolutionPayload = decodeTaskResolutionPayload(existing)
-  const task = await withTaskTransaction(async (client) => {
+    const resolutionPayload = decodeTaskResolutionPayload(locked)
     await updateResolvedTaskRequestRow(client, taskId, {
       lifecycleStatus: "cancelled",
     })
@@ -2328,11 +2346,13 @@ export async function markRuntimeAuthorizationTaskSuperseded(
     }
     await syncTaskEventPayload(nextTask, client)
     await appendTaskUpdatedSyncEvent(client, nextTask)
-    return nextTask
+    return { task: nextTask, transitioned: true }
   })
   // Lifecycle already flipped to cancelled in-tx; deliver the supersede notice.
-  await deliverResolvedToolCallTask(task.id, "cancelled", {
-    ...buildRuntimeAuthorizationSupersededNotice(task),
-  })
+  if (transitioned) {
+    await deliverResolvedToolCallTask(task.id, "cancelled", {
+      ...buildRuntimeAuthorizationSupersededNotice(task),
+    })
+  }
   return task
 }

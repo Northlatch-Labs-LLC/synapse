@@ -387,7 +387,17 @@ export function setupWebSocket(app: FastifyInstance) {
         return
       }
 
-      void handleRemoteAgentDaemonConnection(socket, req, app)
+      void handleRemoteAgentDaemonConnection(socket, req, app).catch(
+        (error) => {
+          app.log.error(
+            { error },
+            "Failed to handle remote agent daemon connection"
+          )
+          try {
+            socket.close(1011, "Internal error")
+          } catch {}
+        }
+      )
     }
   )
 
@@ -610,6 +620,7 @@ export function setupWebSocket(app: FastifyInstance) {
           // emits typing changes continuously, exported at 100% under the
           // AlwaysOn default).
           if (msg.type === "typing") {
+            if (!client.authenticated) return
             await handleInboundTyping(client, msg)
           }
         } catch {
@@ -716,16 +727,23 @@ export function setupWebSocket(app: FastifyInstance) {
         if (!allowed) {
           continue
         }
-        const chatSyncPayload =
-          outbound.payload as ChatSocketEventPayloadMap["chat.sync.event"]
-        const enrichedPayload = await enrichChatSyncSocketEventForViewer(
-          chatSyncPayload,
-          client.userId
-        )
-        safeSendSocketEvent(clientId, {
-          ...outbound,
-          payload: enrichedPayload,
-        })
+        try {
+          const chatSyncPayload =
+            outbound.payload as ChatSocketEventPayloadMap["chat.sync.event"]
+          const enrichedPayload = await enrichChatSyncSocketEventForViewer(
+            chatSyncPayload,
+            client.userId
+          )
+          safeSendSocketEvent(clientId, {
+            ...outbound,
+            payload: enrichedPayload,
+          })
+        } catch (error) {
+          appRef?.log.warn(
+            { error, clientId, eventType: outbound.type },
+            "Failed to enrich or send chat.sync.event"
+          )
+        }
         continue
       }
 

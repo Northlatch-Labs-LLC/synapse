@@ -27,6 +27,7 @@ import {
   startWeixinQrLoginSession,
   submitWeixinQrVerifyCode,
 } from "../connectors/weixin/qr-login.js"
+import { assertPublicWeixinUrl } from "../connectors/weixin/client.js"
 import {
   bindingAutoLinkSchema,
   requireWorkspaceAction,
@@ -308,6 +309,17 @@ export default async function imWeixinController(
 
       const { workspaceId } = request.params as { workspaceId: string }
       const body = weixinQrSessionSchema.parse(request.body)
+      if (body.baseUrl) {
+        try {
+          await assertPublicWeixinUrl(body.baseUrl, "Weixin baseUrl")
+        } catch (err) {
+          reply.status(400).send({
+            error: "invalid_weixin_base_url",
+            message: err instanceof Error ? err.message : String(err),
+          })
+          return
+        }
+      }
       const session = await startWeixinQrLoginSession({
         workspaceId,
         displayName: body.displayName,

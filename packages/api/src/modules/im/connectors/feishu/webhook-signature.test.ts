@@ -15,12 +15,71 @@ function sign(
     .digest("hex")
 }
 
-test("returns true when encryptKey is empty (signing disabled)", () => {
+test("fails closed when neither encryptKey nor verificationToken is configured", () => {
   assert.equal(
     verifyFeishuWebhookSignature({
       headers: {},
       payload: { x: 1 },
       encryptKey: "",
+    }),
+    false
+  )
+})
+
+test("verifies verificationToken against payload.token and payload.header.token when encryptKey is unset", () => {
+  assert.equal(
+    verifyFeishuWebhookSignature({
+      headers: {},
+      payload: { token: "vt-secret", event: {} },
+      verificationToken: "vt-secret",
+    }),
+    true
+  )
+  assert.equal(
+    verifyFeishuWebhookSignature({
+      headers: {},
+      payload: { header: { token: "vt-secret" }, event: {} },
+      verificationToken: "vt-secret",
+    }),
+    true
+  )
+  assert.equal(
+    verifyFeishuWebhookSignature({
+      headers: {},
+      payload: { token: "wrong" },
+      verificationToken: "vt-secret",
+    }),
+    false
+  )
+  assert.equal(
+    verifyFeishuWebhookSignature({
+      headers: {},
+      payload: { event: {} },
+      verificationToken: "vt-secret",
+    }),
+    false
+  )
+})
+
+test("hashes rawBody when provided instead of re-serializing payload", () => {
+  const ts = "1700000000"
+  const nonce = "abc"
+  const key = "secret"
+  const rawBody = '{ "b" : 2 , "a" : 1 }'
+  const sig = crypto
+    .createHash("sha256")
+    .update(ts + nonce + key + rawBody)
+    .digest("hex")
+  assert.equal(
+    verifyFeishuWebhookSignature({
+      headers: {
+        "x-lark-request-timestamp": ts,
+        "x-lark-request-nonce": nonce,
+        "x-lark-signature": sig,
+      },
+      payload: { a: 1, b: 2 },
+      rawBody,
+      encryptKey: key,
     }),
     true
   )

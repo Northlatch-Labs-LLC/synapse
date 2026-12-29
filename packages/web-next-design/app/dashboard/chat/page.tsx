@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useWorkspace } from "../workspace-provider"
 import { useChatStore } from "@/stores/chat-store"
@@ -14,7 +14,7 @@ import { createLogger } from "@/lib/client-logger"
 
 const clientLog = createLogger("web.dashboard.chat")
 
-export default function ChatPage() {
+function ChatPageContent() {
   const { workspaceId } = useWorkspace()
   const router = useRouter()
   const pathname = usePathname()
@@ -75,7 +75,8 @@ export default function ChatPage() {
     }
 
     const maxSequence = messages.reduce(
-      (max, message) => Math.max(max, message.sequence),
+      (max, message) =>
+        message.id.startsWith("local:") ? max : Math.max(max, message.sequence),
       0
     )
     if (maxSequence <= 0) {
@@ -232,5 +233,13 @@ export default function ChatPage() {
         preselectedActorId={actorParam || undefined}
       />
     </div>
+  )
+}
+
+export default function ChatPage() {
+  return (
+    <Suspense fallback={<ConversationChatSkeleton />}>
+      <ChatPageContent />
+    </Suspense>
   )
 }

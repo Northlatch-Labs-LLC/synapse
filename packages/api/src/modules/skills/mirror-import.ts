@@ -11,6 +11,10 @@ import {
 } from "@synapse/shared"
 import { config } from "../../config/index.js"
 import {
+  assertPublicHost,
+  ssrfSafeDispatcher,
+} from "../../infrastructure/storage/ssrf.js"
+import {
   buildPackageImportOrigin,
   storeFile,
   toCanonicalFileRefBlock,
@@ -145,17 +149,39 @@ function buildClawhubLocatorKey(ownerKey: string | undefined, slug: string) {
     : `clawhub:${slug}`
 }
 
+async function ssrfSafeFetch(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 30_000
+): Promise<Response> {
+  const parsed = new URL(url)
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`)
+  }
+  await assertPublicHost(parsed.hostname)
+  const dispatcher = ssrfSafeDispatcher(false)
+  return fetch(url, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    dispatcher,
+  } as RequestInit & { dispatcher: typeof dispatcher })
+}
+
 async function fetchJson<T extends JsonObject>(
   url: string,
   headers?: Record<string, string>
 ) {
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "synapse-skill-importer",
-      ...(headers || {}),
+  const response = await ssrfSafeFetch(
+    url,
+    {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "synapse-skill-importer",
+        ...(headers || {}),
+      },
     },
-  })
+    15_000
+  )
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url}: ${response.status}`)
   }
@@ -170,13 +196,16 @@ async function fetchBuffer(
   headers?: Record<string, string>,
   timeoutMs = 30_000
 ) {
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": "synapse-skill-importer",
-      ...(headers || {}),
+  const response = await ssrfSafeFetch(
+    url,
+    {
+      headers: {
+        "User-Agent": "synapse-skill-importer",
+        ...(headers || {}),
+      },
     },
-    signal: AbortSignal.timeout(timeoutMs),
-  })
+    timeoutMs
+  )
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url}: ${response.status}`)
   }

@@ -4,11 +4,38 @@
 
 import type { TransportAccountSummary } from "@synapse/shared/types"
 import {
+  assertPublicHost,
+  ssrfSafeDispatcher,
+} from "../../../../infrastructure/storage/ssrf.js"
+import {
   DEFAULT_WEIXIN_BASE_URL,
   extractWeixinCredentials,
   type WeixinCredentials,
 } from "./credentials.js"
 import { buildIlinkCommonHeaders, randomWechatUin } from "./protocol.js"
+
+/**
+ * Validate a Weixin API / CDN URL against http:/https: and public IP/DNS
+ * before issuing any outbound fetch.
+ */
+export async function assertPublicWeixinUrl(
+  rawUrl: string,
+  label = "Weixin URL"
+): Promise<URL> {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new Error(`${label} is not a valid URL: ${rawUrl}`)
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `${label} must use http: or https: (got ${parsed.protocol})`
+    )
+  }
+  await assertPublicHost(parsed.hostname)
+  return parsed
+}
 
 export function getWeixinCredentialsOrThrow(
   account: TransportAccountSummary
@@ -85,16 +112,17 @@ export async function postWeixinJson(params: {
   const onAbort = () => controller.abort()
   if (externalAbort) externalAbort.addEventListener("abort", onAbort)
   try {
+    const targetUrl = `${params.baseUrl.replace(/\/+$/, "")}/${params.endpoint.replace(/^\/+/, "")}`
+    await assertPublicWeixinUrl(targetUrl, "Weixin API baseUrl")
     const body = JSON.stringify(params.body)
-    const response = await fetch(
-      `${params.baseUrl.replace(/\/+$/, "")}/${params.endpoint.replace(/^\/+/, "")}`,
-      {
-        method: "POST",
-        headers: buildWeixinHeaders(params.token),
-        body,
-        signal: controller.signal,
-      }
-    )
+    const dispatcher = ssrfSafeDispatcher()
+    const response = await fetch(targetUrl, {
+      method: "POST",
+      headers: buildWeixinHeaders(params.token),
+      body,
+      signal: controller.signal,
+      dispatcher,
+    } as RequestInit & { dispatcher: typeof dispatcher })
     const text = await response.text()
     if (!response.ok) {
       throw new Error(

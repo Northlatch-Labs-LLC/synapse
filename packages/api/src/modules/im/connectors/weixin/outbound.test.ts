@@ -45,7 +45,7 @@ function baseAccount(): any {
     transportKind: "weixin",
     accountKey: "primary",
     credentials: { token: "tkn-xyz" },
-    config: { baseUrl: "https://ilink.example/" },
+    config: { baseUrl: "https://1.1.1.1/" },
   }
 }
 

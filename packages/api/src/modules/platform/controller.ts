@@ -14,6 +14,7 @@ import { authMiddleware } from "../../infrastructure/middleware/auth.js"
 import { PLATFORM_RESOURCE_ID } from "../access/evaluator.js"
 import {
   grantPlatformAccess,
+  isPlatformSuperAdmin,
   listPlatformAccessBindings,
   revokePlatformAccess,
   type PlatformAccessKey,
@@ -45,6 +46,19 @@ async function requirePlatformManagePermission(
     PLATFORM_RESOURCE_ID,
     errorMessage
   )
+}
+
+async function requirePlatformSuperAdmin(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  errorMessage: string
+) {
+  const userId = (request as any).user?.userId as string | undefined
+  if (!userId || !(await isPlatformSuperAdmin(userId))) {
+    reply.status(403).send({ error: errorMessage })
+    return false
+  }
+  return true
 }
 
 async function canPlatformPermission(userId: string) {
@@ -83,7 +97,7 @@ export function registerPlatformRoutes(app: FastifyInstance) {
       options: authHook,
     },
     async (request, reply) => {
-      const allowed = await requirePlatformManagePermission(
+      const allowed = await requirePlatformSuperAdmin(
         request,
         reply,
         "Not allowed to manage platform access"
@@ -104,7 +118,7 @@ export function registerPlatformRoutes(app: FastifyInstance) {
       options: authHook,
     },
     async (request, reply) => {
-      const allowed = await requirePlatformManagePermission(
+      const allowed = await requirePlatformSuperAdmin(
         request,
         reply,
         "Not allowed to manage platform access"
@@ -152,7 +166,7 @@ export function registerPlatformRoutes(app: FastifyInstance) {
       options: authHook,
     },
     async (request, reply) => {
-      const allowed = await requirePlatformManagePermission(
+      const allowed = await requirePlatformSuperAdmin(
         request,
         reply,
         "Not allowed to manage platform access"

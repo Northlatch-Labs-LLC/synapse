@@ -29,6 +29,7 @@ type DeviceState = "loading" | "pending" | "approved" | "error" | "expired"
 export function WebQrLoginPanel({ redirect }: { redirect: string | null }) {
   const router = useRouter()
   const finalizeStartedRef = useRef(false)
+  const pollSignalRef = useRef<{ cancelled: boolean } | null>(null)
 
   const [qrCodeUrl, setQrCodeUrl] = useState<string | null>(null)
   const [deviceState, setDeviceState] = useState<DeviceState>("loading")
@@ -110,11 +111,22 @@ export function WebQrLoginPanel({ redirect }: { redirect: string | null }) {
     }
   }
 
-  useEffect(() => {
+  function startInitialize() {
+    if (pollSignalRef.current) {
+      pollSignalRef.current.cancelled = true
+    }
     const signal = { cancelled: false }
+    pollSignalRef.current = signal
     void initialize(signal)
+  }
+
+  useEffect(() => {
+    startInitialize()
     return () => {
-      signal.cancelled = true
+      if (pollSignalRef.current) {
+        pollSignalRef.current.cancelled = true
+        pollSignalRef.current = null
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -172,8 +184,7 @@ export function WebQrLoginPanel({ redirect }: { redirect: string | null }) {
           variant="outline"
           className="w-full"
           onClick={() => {
-            const signal = { cancelled: false }
-            void initialize(signal)
+            startInitialize()
           }}
         >
           <RefreshCcw className="mr-2 size-4" />

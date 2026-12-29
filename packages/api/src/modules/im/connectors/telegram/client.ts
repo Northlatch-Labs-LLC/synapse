@@ -14,10 +14,29 @@
  * so the outbound + poll layers can classify (retry vs permanent vs fatal).
  */
 
+import {
+  assertPublicHost,
+  ssrfSafeDispatcher,
+} from "../../../../infrastructure/storage/ssrf.js"
 import { resolveApiRoot, type TelegramCredentials } from "./credentials.js"
 import { telegramMethodUrl, type TelegramApiResponse } from "./types.js"
 
 const DEFAULT_TIMEOUT_MS = 30_000
+
+async function assertPublicTelegramUrl(rawUrl: string): Promise<void> {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new Error(`telegram apiRoot is not a valid URL: ${rawUrl}`)
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `telegram apiRoot must use http: or https: (got ${parsed.protocol})`
+    )
+  }
+  await assertPublicHost(parsed.hostname)
+}
 
 /**
  * Thrown when the Bot API returns `ok:false` (or a non-2xx HTTP status with
@@ -79,13 +98,16 @@ export async function callMethod<T>(
   opts: { timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<T> {
   const url = telegramMethodUrl(resolveApiRoot(creds), creds.botToken, method)
+  await assertPublicTelegramUrl(url)
+  const dispatcher = ssrfSafeDispatcher()
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
     signal:
       opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-  })
+    dispatcher,
+  } as RequestInit & { dispatcher: typeof dispatcher })
   return parseEnvelope<T>(res.status, await readJson<T>(res))
 }
 
@@ -107,6 +129,7 @@ export async function callMethodMultipart<T>(
   opts: { timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<T> {
   const url = telegramMethodUrl(resolveApiRoot(creds), creds.botToken, method)
+  await assertPublicTelegramUrl(url)
   const form = new FormData()
   for (const [k, v] of Object.entries(fields)) {
     if (v === undefined) continue
@@ -118,11 +141,13 @@ export async function callMethodMultipart<T>(
     })
     form.set(f.field, blob, f.filename)
   }
+  const dispatcher = ssrfSafeDispatcher()
   const res = await fetch(url, {
     method: "POST",
     body: form,
     signal:
       opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-  })
+    dispatcher,
+  } as RequestInit & { dispatcher: typeof dispatcher })
   return parseEnvelope<T>(res.status, await readJson<T>(res))
 }
