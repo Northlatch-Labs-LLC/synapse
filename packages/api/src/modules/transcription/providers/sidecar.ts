@@ -5,6 +5,7 @@
 // ONCE and each adapter is a small options object (mirrors modules/ocr/sidecar.ts).
 
 import { parseJsonObject } from "@synapse/shared"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import { normalizeTranscript } from "../normalize.js"
 import type {
   TranscriptionProvider,
@@ -65,14 +66,15 @@ export function buildSidecarTranscriptionProvider(
     }
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await safeOutboundFetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           audio_base64: Buffer.from(req.bytes).toString("base64"),
           mime_type: req.mimeType,
         }),
-        signal: AbortSignal.timeout(opts.getTimeoutMs()),
+        timeoutMs: opts.getTimeoutMs(),
+        allowPrivate: true,
       })
 
       // 503 = the sidecar's bounded pool is saturated OR the model is still

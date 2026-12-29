@@ -1,0 +1,27 @@
+[package]
+name = "synapse-node"
+version = "0.1.0"
+edition = "2021"
+description = "Synapse device-runtime security & protocol primitives in Rust"
+license = "Apache-2.0"
+
+[[bin]]
+name = "synapse-node"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+ed25519-dalek = { version = "2", features = ["pkcs8", "pem"] }
+hex = "0.4"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+getrandom = "0.2"
+tempfile = "3"

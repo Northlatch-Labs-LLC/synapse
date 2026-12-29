@@ -11,6 +11,7 @@
 // success/failure and hands the raw extracted rows up.
 
 import { parseJsonObject } from "@synapse/shared"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import type {
   EmbedInput,
   EmbeddingProvider,
@@ -87,14 +88,15 @@ export function buildHttpEmbeddingProvider(
     }
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await safeOutboundFetch(endpoint, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           ...(opts.buildHeaders?.() ?? {}),
         },
         body: JSON.stringify(opts.buildBody(input)),
-        signal: AbortSignal.timeout(opts.getTimeoutMs()),
+        timeoutMs: opts.getTimeoutMs(),
+        allowPrivate: true,
       })
 
       // 503 = the sidecar's bounded pool is saturated OR the model is still

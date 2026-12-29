@@ -19,6 +19,7 @@ from ``FASTMCP_HOST`` / ``FASTMCP_PORT``.
 from __future__ import annotations
 
 import contextlib
+import hmac
 import os
 import tempfile
 from pathlib import Path
@@ -140,16 +141,47 @@ def build_app(config: AdapterConfig):
         ],
         lifespan=lifespan,
     )
+    app.add_middleware(_SidecarTokenMiddleware)
     # Each request becomes a span continuing the api-injected traceparent.
     instrument_app(app)
     return app
+
+
+class _SidecarTokenMiddleware:
+    """Enforce ``X-Synapse-Sidecar-Token`` when ``SYNAPSE_SIDECAR_TOKEN`` is set."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            path = scope.get("path", "")
+            if path not in ("/healthz", "/health"):
+                expected = os.environ.get("SYNAPSE_SIDECAR_TOKEN", "")
+                if expected:
+                    headers = dict(scope.get("headers") or [])
+                    provided = headers.get(b"x-synapse-sidecar-token", b"")
+                    if not provided or not hmac.compare_digest(
+                        provided, expected.encode("utf-8")
+                    ):
+                        if scope["type"] == "http":
+                            from starlette.responses import JSONResponse
+
+                            resp = JSONResponse(
+                                {"error": "unauthorized"}, status_code=401
+                            )
+                            await resp(scope, receive, send)
+                            return
+                        await send({"type": "websocket.close", "code": 4401})
+                        return
+        await self.app(scope, receive, send)
 
 
 def main(config: AdapterConfig) -> None:
     """Run uvicorn for ``config``. ``access_log=False`` is security-critical."""
     import uvicorn
 
-    host = os.environ.get("FASTMCP_HOST", "0.0.0.0")
+    host = os.environ.get("FASTMCP_HOST", "127.0.0.1")
     port = int(os.environ.get("FASTMCP_PORT", "8765"))
     log_level = os.environ.get(
         f"{config.header_prefix.upper()}_LOG_LEVEL",

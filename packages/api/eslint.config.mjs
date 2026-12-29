@@ -46,4 +46,24 @@ export default [
       yoda: "error",
     },
   },
+  {
+    files: ["src/**/*.ts"],
+    ignores: [
+      "src/infrastructure/http/safe-outbound-fetch.ts",
+      "src/infrastructure/storage/ssrf.ts",
+      "src/infrastructure/storage/index.ts",
+      "src/instrumentation.boot-probe.ts",
+      "**/*.test.ts",
+    ],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        {
+          name: "fetch",
+          message:
+            "Use safeOutboundFetch() from infrastructure/http/safe-outbound-fetch.js",
+        },
+      ],
+    },
+  },
 ]

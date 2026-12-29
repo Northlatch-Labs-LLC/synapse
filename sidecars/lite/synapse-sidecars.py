@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import html
 import json
 import os
@@ -55,6 +56,16 @@ def _json_resp(handler: BaseHTTPRequestHandler, code: int, payload: dict) -> Non
     handler.send_header("Content-Length", str(len(raw)))
     handler.end_headers()
     handler.wfile.write(raw)
+
+
+def _check_sidecar_token(handler: BaseHTTPRequestHandler) -> bool:
+    expected = os.environ.get("SYNAPSE_SIDECAR_TOKEN", "")
+    if not expected:
+        return True
+    provided = handler.headers.get("X-Synapse-Sidecar-Token", "")
+    if not provided:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _read_json(handler: BaseHTTPRequestHandler, limit: int) -> tuple[dict | None, int, str]:
@@ -150,6 +161,9 @@ class OcrHandler(BaseHTTPRequestHandler):
         _json_resp(self, 404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        if not _check_sidecar_token(self):
+            _json_resp(self, 401, {"error": "unauthorized"})
+            return
         if self.path.split("?")[0] != "/ocr":
             _json_resp(self, 404, {"error": "not found"})
             return
@@ -421,6 +435,9 @@ class DocExtractHandler(BaseHTTPRequestHandler):
         _json_resp(self, 404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        if not _check_sidecar_token(self):
+            _json_resp(self, 401, {"error": "unauthorized"})
+            return
         if self.path.split("?")[0] != "/extract":
             _json_resp(self, 404, {"error": "not found"})
             return

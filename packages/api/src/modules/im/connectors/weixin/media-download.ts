@@ -9,7 +9,7 @@
  */
 
 import crypto from "node:crypto"
-import { ssrfSafeDispatcher } from "../../../../infrastructure/storage/ssrf.js"
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
 import { assertPublicWeixinUrl } from "./client.js"
 
 /** Cap inbound media downloads (matches upstream's 100 MB guard). */
@@ -54,11 +54,9 @@ async function fetchCdnBytes(
   label: string
 ): Promise<Buffer> {
   await assertPublicWeixinUrl(url, `${label}: CDN download URL`)
-  const dispatcher = ssrfSafeDispatcher()
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(WEIXIN_MEDIA_DOWNLOAD_TIMEOUT_MS),
-    dispatcher,
-  } as RequestInit & { dispatcher: typeof dispatcher })
+  const res = await safeOutboundFetch(url, {
+    timeoutMs: WEIXIN_MEDIA_DOWNLOAD_TIMEOUT_MS,
+  })
   if (!res.ok) {
     throw new Error(`${label}: CDN download ${res.status} ${res.statusText}`)
   }

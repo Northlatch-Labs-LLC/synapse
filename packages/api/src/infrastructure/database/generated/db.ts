@@ -2554,6 +2554,12 @@ export interface SkillVersions {
   version: number;
 }
 
+export interface StripeWebhookEvents {
+  eventId: string;
+  eventType: string;
+  processedAt: Generated<Date>;
+}
+
 export interface ToolCalls {
   bundleId: string;
   callIndex: Generated<number>;
@@ -3290,6 +3296,7 @@ export interface DB {
   skillSnapshots: SkillSnapshots;
   skillSourceRefs: SkillSourceRefs;
   skillVersions: SkillVersions;
+  stripeWebhookEvents: StripeWebhookEvents;
   toolCalls: ToolCalls;
   toolCallTaskActionTokens: ToolCallTaskActionTokens;
   toolCallTaskExternalMcp: ToolCallTaskExternalMcp;

@@ -4,6 +4,8 @@
  * only endpoint we need is POST /emails with a JSON body.
  */
 
+import { safeOutboundFetch } from "../../infrastructure/http/safe-outbound-fetch.js"
+
 const RESEND_API_BASE = "https://api.resend.com"
 
 export class ResendClientError extends Error {
@@ -43,15 +45,14 @@ export async function resendSendEmail(
   payload: ResendEmailPayload,
   options: ResendSendOptions = {}
 ): Promise<{ id: string }> {
-  const response = await fetch(`${RESEND_API_BASE}/emails`, {
+  const response = await safeOutboundFetch(`${RESEND_API_BASE}/emails`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
-    // Dependency-free (AbortSignal.timeout is Node >= 17.3 builtin).
-    signal: AbortSignal.timeout(options.timeoutMs ?? RESEND_SEND_TIMEOUT_MS),
+    timeoutMs: options.timeoutMs ?? RESEND_SEND_TIMEOUT_MS,
   })
   const text = await response.text()
   // External provider boundary: the body should be a Resend REST API

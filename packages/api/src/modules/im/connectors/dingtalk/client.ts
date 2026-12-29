@@ -23,6 +23,7 @@
 
 import { createHash } from "crypto"
 import type { TransportAccountSummary } from "@synapse/shared/types"
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
 import { getDingtalkCredentialsOrThrow } from "./credentials.js"
 import {
   readDingtalkProviderResponse,
@@ -80,11 +81,11 @@ export async function getAccessToken(
   if (cached && Date.now() < cached.refreshAfter) {
     return cached.token
   }
-  const resp = await fetch(ACCESS_TOKEN_URL, {
+  const resp = await safeOutboundFetch(ACCESS_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ appKey: clientId, appSecret: clientSecret }),
-    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
+    timeoutMs: DINGTALK_HTTP_TIMEOUT_MS,
   })
   if (!resp.ok) {
     const body = await resp.text().catch(() => "")
@@ -127,9 +128,9 @@ export async function getOapiAccessToken(
     return cached.token
   }
   const url = `${OAPI_ACCESS_TOKEN_URL}?appkey=${encodeURIComponent(clientId)}&appsecret=${encodeURIComponent(clientSecret)}`
-  const resp = await fetch(url, {
+  const resp = await safeOutboundFetch(url, {
     method: "GET",
-    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
+    timeoutMs: DINGTALK_HTTP_TIMEOUT_MS,
   })
   if (!resp.ok) {
     const body = await resp.text().catch(() => "")
@@ -255,11 +256,11 @@ export async function sendViaSessionWebhook(
   // self-authenticating). Attach it when available — the dominant production
   // pattern — but a missing/failed token must not block the reply.
   if (accessToken) headers["x-acs-dingtalk-access-token"] = accessToken
-  const resp = await fetch(webhook, {
+  const resp = await safeOutboundFetch(webhook, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
+    timeoutMs: DINGTALK_HTTP_TIMEOUT_MS,
   })
   const parsed = await readDingtalkProviderResponse(resp)
   return { httpOk: resp.ok, status: resp.status, body: parsed }
@@ -276,7 +277,7 @@ export async function sendGroupOpenApi(input: {
   accessToken: string
   robotCode?: string
 }): Promise<{ httpOk: boolean; status: number; body: OpenApiSendResponse }> {
-  const resp = await fetch(GROUP_MESSAGES_SEND_URL, {
+  const resp = await safeOutboundFetch(GROUP_MESSAGES_SEND_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -288,7 +289,7 @@ export async function sendGroupOpenApi(input: {
       msgParam: input.msgParam,
       ...(input.robotCode ? { robotCode: input.robotCode } : {}),
     }),
-    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
+    timeoutMs: DINGTALK_HTTP_TIMEOUT_MS,
   })
   const parsed = await readDingtalkProviderResponse(resp)
   return { httpOk: resp.ok, status: resp.status, body: parsed }
@@ -301,7 +302,7 @@ export async function sendDirectOpenApi(input: {
   accessToken: string
   robotCode?: string
 }): Promise<{ httpOk: boolean; status: number; body: OpenApiSendResponse }> {
-  const resp = await fetch(OTO_MESSAGES_BATCH_SEND_URL, {
+  const resp = await safeOutboundFetch(OTO_MESSAGES_BATCH_SEND_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -313,7 +314,7 @@ export async function sendDirectOpenApi(input: {
       msgParam: input.msgParam,
       ...(input.robotCode ? { robotCode: input.robotCode } : {}),
     }),
-    signal: AbortSignal.timeout(DINGTALK_HTTP_TIMEOUT_MS),
+    timeoutMs: DINGTALK_HTTP_TIMEOUT_MS,
   })
   const parsed = await readDingtalkProviderResponse(resp)
   return { httpOk: resp.ok, status: resp.status, body: parsed }

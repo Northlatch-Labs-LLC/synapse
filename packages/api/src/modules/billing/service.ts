@@ -1,4 +1,3 @@
-import { LRUCache } from "lru-cache"
 import {
   BILLING_PLAN_LIMITS,
   billingEnvFrom,
@@ -15,6 +14,7 @@ import {
 } from "./stripe-client.js"
 import {
   checkPlanLimit,
+  claimStripeWebhookEvent,
   countActiveMembersOn,
   ensureFreeSubscriptionRow,
   selectSubscription,
@@ -22,6 +22,7 @@ import {
   selectWorkspaceOwner,
   selectWorkspaceUsage,
   upsertSubscription,
+  withBillingTransaction,
 } from "./repo.js"
 import { createLogger } from "../../infrastructure/logger/index.js"
 import type { Executor } from "../../infrastructure/database/kysely.js"
@@ -34,11 +35,6 @@ import type {
 } from "@synapse/shared/schemas"
 
 const log = createLogger("billing")
-
-const processedStripeEvents = new LRUCache<string, true>({
-  max: 5000,
-  ttl: 1000 * 60 * 60 * 24,
-})
 
 /**
  * Billing orchestration: plan catalog, checkout/portal URL minting, and the
@@ -209,22 +205,25 @@ export async function handleWebhook(input: {
   }
 
   const eventId = input.event.id
-  if (eventId && processedStripeEvents.has(eventId)) {
-    log.info({ eventId }, "duplicate stripe webhook event ignored")
-    return { received: true }
-  }
-
   const type = input.event.type
   const object = input.event.data?.object ?? {}
-  log.info({ type, eventId }, "webhook processed")
-
-  if (eventId) {
-    processedStripeEvents.set(eventId, true)
-  }
-
   const metadata = (object.metadata as Record<string, string> | undefined) ?? {}
 
-  try {
+  await withBillingTransaction(async (trx) => {
+    if (eventId) {
+      const claimed = await claimStripeWebhookEvent(
+        eventId,
+        type ?? "unknown",
+        trx
+      )
+      if (!claimed) {
+        log.info({ eventId }, "duplicate stripe webhook event ignored")
+        return
+      }
+    }
+
+    log.info({ type, eventId }, "webhook processed")
+
     if (type === "checkout.session.completed") {
       const workspaceId =
         metadata.workspaceId ??
@@ -233,32 +232,35 @@ export async function handleWebhook(input: {
       const customerId = object.customer as string | undefined
       if (!workspaceId || !subscriptionId) {
         log.warn({ eventId }, "checkout completed without workspace reference")
-        return { received: true }
+        return
       }
       // Plan/period details arrive on the follow-up customer.subscription.updated
       // event; if that event arrived first for the same subscriptionId, preserve
       // its period dates and cancelAtPeriodEnd instead of clobbering them.
-      const existing = await selectSubscription(workspaceId)
+      const existing = await selectSubscription(workspaceId, trx)
       const sameSubscription = existing?.stripeSubscriptionId === subscriptionId
-      await upsertSubscription({
-        workspaceId,
-        plan: existing?.plan ?? "free",
-        status: existing?.status ?? "active",
-        stripeCustomerId: customerId ?? existing?.stripeCustomerId ?? null,
-        stripeSubscriptionId: subscriptionId,
-        stripePriceId: existing?.stripePriceId ?? null,
-        seatQuantity: existing?.seatQuantity ?? 1,
-        currentPeriodStart: sameSubscription
-          ? (existing?.currentPeriodStart ?? null)
-          : null,
-        currentPeriodEnd: sameSubscription
-          ? (existing?.currentPeriodEnd ?? null)
-          : null,
-        cancelAtPeriodEnd: sameSubscription
-          ? (existing?.cancelAtPeriodEnd ?? false)
-          : false,
-      })
-      return { received: true }
+      await upsertSubscription(
+        {
+          workspaceId,
+          plan: existing?.plan ?? "free",
+          status: existing?.status ?? "active",
+          stripeCustomerId: customerId ?? existing?.stripeCustomerId ?? null,
+          stripeSubscriptionId: subscriptionId,
+          stripePriceId: existing?.stripePriceId ?? null,
+          seatQuantity: existing?.seatQuantity ?? 1,
+          currentPeriodStart: sameSubscription
+            ? (existing?.currentPeriodStart ?? null)
+            : null,
+          currentPeriodEnd: sameSubscription
+            ? (existing?.currentPeriodEnd ?? null)
+            : null,
+          cancelAtPeriodEnd: sameSubscription
+            ? (existing?.cancelAtPeriodEnd ?? false)
+            : false,
+        },
+        trx
+      )
+      return
     }
 
     if (
@@ -269,14 +271,14 @@ export async function handleWebhook(input: {
       const workspaceId = metadata.workspaceId
       if (!workspaceId || !subscriptionId) {
         log.warn({ eventId }, "subscription event without workspace metadata")
-        return { received: true }
+        return
       }
-      const existing = await selectSubscription(workspaceId)
+      const existing = await selectSubscription(workspaceId, trx)
       if (
         existing?.stripeSubscriptionId &&
         existing.stripeSubscriptionId !== subscriptionId
       ) {
-        return { received: true } // stale subscription — ignore
+        return // stale subscription — ignore
       }
       const deleted = type === "customer.subscription.deleted"
       const items =
@@ -294,36 +296,34 @@ export async function handleWebhook(input: {
       const plan: BillingPlanId = deleted
         ? "free"
         : (planForPriceId(cfg, item.price?.id) ?? existing?.plan ?? "free")
-      await upsertSubscription({
-        workspaceId,
-        plan:
-          status === "active" || status === "trialing" || plan === "free"
-            ? plan
-            : "free",
-        status,
-        stripeCustomerId:
-          (object.customer as string | undefined) ??
-          existing?.stripeCustomerId ??
-          null,
-        stripeSubscriptionId: deleted ? null : subscriptionId,
-        stripePriceId: deleted ? null : (item.price?.id ?? null),
-        seatQuantity: Number(item.quantity ?? 1) || 1,
-        currentPeriodStart: item.current_period_start
-          ? new Date(item.current_period_start * 1000)
-          : null,
-        currentPeriodEnd: item.current_period_end
-          ? new Date(item.current_period_end * 1000)
-          : null,
-        cancelAtPeriodEnd: Boolean(object.cancel_at_period_end),
-      })
+      await upsertSubscription(
+        {
+          workspaceId,
+          plan:
+            status === "active" || status === "trialing" || plan === "free"
+              ? plan
+              : "free",
+          status,
+          stripeCustomerId:
+            (object.customer as string | undefined) ??
+            existing?.stripeCustomerId ??
+            null,
+          stripeSubscriptionId: deleted ? null : subscriptionId,
+          stripePriceId: deleted ? null : (item.price?.id ?? null),
+          seatQuantity: Number(item.quantity ?? 1) || 1,
+          currentPeriodStart: item.current_period_start
+            ? new Date(item.current_period_start * 1000)
+            : null,
+          currentPeriodEnd: item.current_period_end
+            ? new Date(item.current_period_end * 1000)
+            : null,
+          cancelAtPeriodEnd: Boolean(object.cancel_at_period_end),
+        },
+        trx
+      )
       log.info({ workspaceId, plan, status }, "subscription synced")
     }
-  } catch (err) {
-    if (eventId) {
-      processedStripeEvents.delete(eventId)
-    }
-    throw err
-  }
+  })
 
   return { received: true }
 }

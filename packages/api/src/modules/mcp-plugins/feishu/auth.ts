@@ -18,6 +18,7 @@ import {
   PLUGIN_AUTH_SESSION_STATUS,
   parseJsonObject,
 } from "@synapse/shared"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import type { Timestamp } from "@synapse/shared"
 import { createLogger } from "../../../infrastructure/logger/index.js"
 
@@ -205,7 +206,7 @@ async function beginAppRegistration() {
     request_user_info: "open_id tenant_brand",
   })
 
-  const response = await fetch(endpoint, {
+  const response = await safeOutboundFetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -268,7 +269,7 @@ async function pollAppRegistration(payload: AppRegistrationPayload): Promise<
     device_code: payload.deviceCode,
   })
 
-  const response = await fetch(endpoint, {
+  const response = await safeOutboundFetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -373,7 +374,7 @@ async function beginUserAuthorization(input: {
     "base64"
   )
 
-  const response = await fetch(endpoint, {
+  const response = await safeOutboundFetch(endpoint, {
     method: "POST",
     headers: {
       Authorization: `Basic ${basicAuth}`,
@@ -450,7 +451,7 @@ async function pollUserAuthorization(input: {
     client_secret: input.appSecret,
   })
 
-  const response = await fetch(endpoint, {
+  const response = await safeOutboundFetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -538,7 +539,7 @@ async function fetchCurrentUserProfile(
   accessToken: string
 ) {
   const endpoint = `${resolveFeishuOpenBaseUrl(brand)}/open-apis/authen/v1/user_info`
-  const response = await fetch(endpoint, {
+  const response = await safeOutboundFetch(endpoint, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       Accept: "application/json",
@@ -575,7 +576,7 @@ export async function refreshFeishuUserAccessToken(input: {
     client_secret: input.appSecret,
   })
 
-  const response = await fetch(endpoint, {
+  const response = await safeOutboundFetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",

@@ -170,7 +170,7 @@ export function LoginForm() {
                   <div className="flex items-center justify-between">
                     <FieldLabel htmlFor="password">Password</FieldLabel>
                     <Link
-                      href="/auth/reset-password"
+                      href="/forgot-password"
                       className="text-sm underline-offset-2 hover:underline"
                     >
                       Forgot password?

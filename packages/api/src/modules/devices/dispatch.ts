@@ -30,6 +30,7 @@ import {
 import { getRuntimeEndpointRegistry } from "./tunnel-registry.js"
 import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 import { suppressTracing } from "@opentelemetry/core"
+import { safeOutboundFetch } from "../../infrastructure/http/safe-outbound-fetch.js"
 import { activeTraceCarrier } from "../../infrastructure/observability/traceparent.js"
 
 /**
@@ -185,7 +186,10 @@ export async function dispatchSyncTool(
     }
   }
 
-  const fetchImpl = opts.fetchImpl ?? fetch
+  const fetchImpl =
+    opts.fetchImpl ??
+    ((input, init) =>
+      safeOutboundFetch(input as string | URL, { ...init, allowPrivate: true }))
   const url = `${endpoint.internalUrl.replace(/\/$/, "")}/mcp`
   // server.address/server.port for the CLIENT span. Never throw pre-span on a
   // malformed registry URL — fetch below surfaces it as a caught dispatch

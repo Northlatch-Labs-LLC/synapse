@@ -10,10 +10,7 @@ import {
   type SkillSourceType,
 } from "@synapse/shared"
 import { config } from "../../config/index.js"
-import {
-  assertPublicHost,
-  ssrfSafeDispatcher,
-} from "../../infrastructure/storage/ssrf.js"
+import { safeOutboundFetch } from "../../infrastructure/http/safe-outbound-fetch.js"
 import {
   buildPackageImportOrigin,
   storeFile,
@@ -154,17 +151,10 @@ async function ssrfSafeFetch(
   init: RequestInit = {},
   timeoutMs = 30_000
 ): Promise<Response> {
-  const parsed = new URL(url)
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`)
-  }
-  await assertPublicHost(parsed.hostname)
-  const dispatcher = ssrfSafeDispatcher(false)
-  return fetch(url, {
+  return safeOutboundFetch(url, {
     ...init,
-    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
-    dispatcher,
-  } as RequestInit & { dispatcher: typeof dispatcher })
+    timeoutMs,
+  })
 }
 
 async function fetchJson<T extends JsonObject>(

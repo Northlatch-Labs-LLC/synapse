@@ -6,7 +6,11 @@ import {
   type ConversationEntityRef,
   type ConversationParticipantEntry,
 } from "@synapse/shared"
-import { getFileRecord, toCanonicalFileRefBlock } from "../files/service.js"
+import {
+  getFileRecord,
+  getWorkspaceFileDetail,
+  toCanonicalFileRefBlock,
+} from "../files/service.js"
 
 type InlineReferenceSegment =
   | { type: "text"; text: string }
@@ -434,18 +438,13 @@ export async function resolveInlineReferenceSegments(
     }
 
     if (segment.type === "file_ref") {
-      const file = await getFileRecord(segment.fileId)
-      if (
-        file &&
-        (!options.workspaceId || file.workspaceId === options.workspaceId)
-      ) {
+      const file = options.workspaceId
+        ? await getWorkspaceFileDetail(segment.fileId, options.workspaceId)
+        : await getFileRecord(segment.fileId)
+      if (file) {
         blocks.push(toCanonicalFileRefBlock(file))
       } else {
-        warnings.push(
-          file
-            ? `Cross-workspace FileRef "${segment.fileId}" rejected`
-            : `Unknown FileRef "${segment.fileId}"`
-        )
+        warnings.push(`Unknown FileRef "${segment.fileId}"`)
         blocks.push(textBlock(`[File not found: ${segment.fileId}]`))
       }
       continue

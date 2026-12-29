@@ -1,5 +1,6 @@
 import { textBlocks, ToolDefinition } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import {
   normalizeZhipuTransportError,
@@ -135,7 +136,7 @@ export const searchFeature: SubFeature = {
       body.user_id = userId
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/web_search`, {
+      const response = await safeOutboundFetch(`${ZHIPU_API_BASE}/web_search`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

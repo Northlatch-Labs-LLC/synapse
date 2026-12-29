@@ -21,6 +21,7 @@
 
 import { parseJsonObject } from "@synapse/shared"
 import { config } from "../../../config/index.js"
+import { safeOutboundFetch } from "../../../infrastructure/http/safe-outbound-fetch.js"
 import { createLogger } from "../../../infrastructure/logger/index.js"
 import { isDocumentMimeType } from "../mime.js"
 import { normalizeDocumentText } from "../normalize.js"
@@ -107,7 +108,7 @@ async function extract(
 
   let response: Response
   try {
-    response = await fetch(endpoint, {
+    response = await safeOutboundFetch(endpoint, {
       method: "POST",
       headers: {
         "x-ti-app-id": appId,
@@ -117,7 +118,7 @@ async function extract(
       // Copy into a standalone ArrayBuffer so a pooled/oversized backing buffer
       // isn't sent whole.
       body: bytes.slice(),
-      signal: AbortSignal.timeout(timeoutMs),
+      timeoutMs,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)

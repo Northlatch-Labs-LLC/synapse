@@ -13,7 +13,6 @@ const PROTECTED_PREFIXES = [
   "/user",
   "/models",
   "/welcome",
-  "/platfrom",
 ]
 
 function shouldRedirectToMobile(request: NextRequest) {

@@ -37,7 +37,7 @@ import {
   parseWeixinQrStatusResponseText,
   type WeixinQrStatusResponse,
 } from "./qr-login-codec.js"
-import { ssrfSafeDispatcher } from "../../../../infrastructure/storage/ssrf.js"
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
 import {
   assertPublicWeixinUrl,
   buildWeixinGetHeaders,
@@ -72,13 +72,11 @@ async function fetchWeixinText(params: {
   headers?: Record<string, string>
 }): Promise<string | null> {
   await assertPublicWeixinUrl(params.url, "Weixin QR URL")
-  const dispatcher = ssrfSafeDispatcher()
   try {
-    const response = await fetch(params.url, {
+    const response = await safeOutboundFetch(params.url, {
       headers: params.headers,
-      signal: AbortSignal.timeout(params.timeoutMs),
-      dispatcher,
-    } as RequestInit & { dispatcher: typeof dispatcher })
+      timeoutMs: params.timeoutMs,
+    })
     const text = await response.text()
     if (!response.ok) {
       throw new Error(

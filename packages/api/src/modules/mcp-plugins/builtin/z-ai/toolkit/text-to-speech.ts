@@ -2,6 +2,7 @@ import { FILE_ORIGIN_SYSTEMS, textBlock, ToolDefinition } from "@synapse/shared"
 import type { SubFeature } from "./types.js"
 import type { BuiltinPluginExecuteResult } from "../../index.js"
 import { saveFromBuffer } from "../../../../../infrastructure/storage/file-io.js"
+import { safeOutboundFetch } from "../../../../../infrastructure/http/safe-outbound-fetch.js"
 import { pluginOutputFileRef } from "../../../file-ref.js"
 import {
   normalizeZhipuTransportError,
@@ -111,15 +112,18 @@ export const ttsFeature: SubFeature = {
       body.watermark_enabled = input.watermarkEnabled
 
     try {
-      const response = await fetch(`${ZHIPU_API_BASE}/audio/speech`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(60000),
-      })
+      const response = await safeOutboundFetch(
+        `${ZHIPU_API_BASE}/audio/speech`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(60000),
+        }
+      )
 
       if (!response.ok) {
         await throwZhipuApiError("文本转语音 API", response)

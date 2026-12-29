@@ -14,10 +14,8 @@
  * so the outbound + poll layers can classify (retry vs permanent vs fatal).
  */
 
-import {
-  assertPublicHost,
-  ssrfSafeDispatcher,
-} from "../../../../infrastructure/storage/ssrf.js"
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
+import { assertPublicHost } from "../../../../infrastructure/storage/ssrf.js"
 import { resolveApiRoot, type TelegramCredentials } from "./credentials.js"
 import { telegramMethodUrl, type TelegramApiResponse } from "./types.js"
 
@@ -99,15 +97,13 @@ export async function callMethod<T>(
 ): Promise<T> {
   const url = telegramMethodUrl(resolveApiRoot(creds), creds.botToken, method)
   await assertPublicTelegramUrl(url)
-  const dispatcher = ssrfSafeDispatcher()
-  const res = await fetch(url, {
+  const res = await safeOutboundFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
-    signal:
-      opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    dispatcher,
-  } as RequestInit & { dispatcher: typeof dispatcher })
+    timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    signal: opts.signal,
+  })
   return parseEnvelope<T>(res.status, await readJson<T>(res))
 }
 
@@ -141,13 +137,11 @@ export async function callMethodMultipart<T>(
     })
     form.set(f.field, blob, f.filename)
   }
-  const dispatcher = ssrfSafeDispatcher()
-  const res = await fetch(url, {
+  const res = await safeOutboundFetch(url, {
     method: "POST",
     body: form,
-    signal:
-      opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    dispatcher,
-  } as RequestInit & { dispatcher: typeof dispatcher })
+    timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    signal: opts.signal,
+  })
   return parseEnvelope<T>(res.status, await readJson<T>(res))
 }

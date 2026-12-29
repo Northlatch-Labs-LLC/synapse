@@ -3,10 +3,8 @@
  */
 
 import type { TransportAccountSummary } from "@synapse/shared/types"
-import {
-  assertPublicHost,
-  ssrfSafeDispatcher,
-} from "../../../../infrastructure/storage/ssrf.js"
+import { safeOutboundFetch } from "../../../../infrastructure/http/safe-outbound-fetch.js"
+import { assertPublicHost } from "../../../../infrastructure/storage/ssrf.js"
 import {
   DEFAULT_WEIXIN_BASE_URL,
   extractWeixinCredentials,
@@ -115,14 +113,13 @@ export async function postWeixinJson(params: {
     const targetUrl = `${params.baseUrl.replace(/\/+$/, "")}/${params.endpoint.replace(/^\/+/, "")}`
     await assertPublicWeixinUrl(targetUrl, "Weixin API baseUrl")
     const body = JSON.stringify(params.body)
-    const dispatcher = ssrfSafeDispatcher()
-    const response = await fetch(targetUrl, {
+    const response = await safeOutboundFetch(targetUrl, {
       method: "POST",
       headers: buildWeixinHeaders(params.token),
       body,
+      timeoutMs: params.timeoutMs,
       signal: controller.signal,
-      dispatcher,
-    } as RequestInit & { dispatcher: typeof dispatcher })
+    })
     const text = await response.text()
     if (!response.ok) {
       throw new Error(
