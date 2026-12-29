@@ -65,6 +65,7 @@ export async function getFileAssetJoinRow(
       "cb.backend",
     ])
     .where("f.id", "=", fileId)
+    .where("f.deletedAt", "is", null)
 
   if (workspaceId) {
     query = query.where("f.workspaceId", "=", workspaceId)
@@ -85,6 +86,7 @@ export async function getContentMimeBySha(sha256: string): Promise<string> {
     .selectFrom("fileAssets")
     .select("mimeType")
     .where("contentSha256", "=", sha256)
+    .where("deletedAt", "is", null)
     .limit(1)
     .executeTakeFirst()
   if (asset?.mimeType) return asset.mimeType

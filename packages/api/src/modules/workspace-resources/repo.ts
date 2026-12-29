@@ -43,6 +43,7 @@ import {
   revokeWorkspaceResourceGrantsForResource,
   type WorkspaceResourceGrantRequestRow,
 } from "./grant-storage.js"
+import { validateWorkspaceResourceGrantTarget } from "./repo-grant-storage.js"
 import type {
   WorkspaceResourceRow,
   WorkspaceResourceGrantPresentationRow,
@@ -475,6 +476,13 @@ export async function replaceWorkspaceResourceGrantsTx(params: {
   createdByWorkspaceMemberId: string
 }): Promise<void> {
   await db.transaction().execute(async (trx) => {
+    for (const grant of params.grants) {
+      await validateWorkspaceResourceGrantTarget(
+        trx,
+        params.workspaceId,
+        grant.target
+      )
+    }
     const existing = await listActiveWorkspaceResourceGrants(
       trx,
       params.resourceId

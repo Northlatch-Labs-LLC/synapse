@@ -571,6 +571,7 @@ async function hasAssetInUserWorkspace(
     )
     .select("fa.id")
     .where("fa.contentSha256", "=", sha256)
+    .where("fa.deletedAt", "is", null)
     .where((eb) =>
       eb.or([
         // Library-global asset (no workspace) → readable by any authenticated.

@@ -19,10 +19,7 @@ import {
   revokePlatformAccess,
   type PlatformAccessKey,
 } from "./admin-service.js"
-import {
-  requireRequestAction,
-  authorizeActionDefault,
-} from "../access/guards.js"
+import { authorizeActionDefault } from "../access/guards.js"
 import { userSubject } from "../access/service.js"
 import {
   presentPlatformAccessBinding,
@@ -33,20 +30,6 @@ const platformAccessParamsSchema = z.object({
   userId: z.uuid(),
   accessKey: z.enum(PLATFORM_ACCESS_KEYS),
 })
-
-async function requirePlatformManagePermission(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  errorMessage: string
-) {
-  return requireRequestAction(
-    request,
-    reply,
-    "platform.manage",
-    PLATFORM_RESOURCE_ID,
-    errorMessage
-  )
-}
 
 async function requirePlatformSuperAdmin(
   request: FastifyRequest,

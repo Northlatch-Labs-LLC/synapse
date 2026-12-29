@@ -895,6 +895,9 @@ export default function InstallDialog({
 
   useEffect(() => {
     const handler = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) {
+        return
+      }
       if (
         event.data?.type !== "synapse:mcp-auth" ||
         typeof event.data.sessionId !== "string"
