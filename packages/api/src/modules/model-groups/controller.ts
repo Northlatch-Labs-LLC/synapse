@@ -54,6 +54,7 @@ import {
   ModelGroupUpdateInputSchema as updateGroupSchema,
   ModelGroupViewSchema,
 } from "@synapse/shared/schemas"
+import { MODEL_GROUP_GRANT_SCOPE } from "@synapse/shared/constants"
 import { hasPlatformAccess } from "../platform/admin-service.js"
 import { appRoute } from "../../infrastructure/http/route.js"
 
@@ -242,7 +243,7 @@ async function authorizeWorkspaceGrantTarget(
     ? await hasPlatformAccess(userId, ["super_admin", "model_admin"])
     : false
 
-  if (body.grantScope === "platform") {
+  if (body.grantScope === MODEL_GROUP_GRANT_SCOPE.PLATFORM) {
     if (!isPlatformModelAdmin) {
       reply.status(403).send({
         error:
@@ -254,9 +255,10 @@ async function authorizeWorkspaceGrantTarget(
   }
 
   if (
-    (body.grantScope === "workspace" ||
-      body.grantScope === "actor" ||
-      (body.grantScope === "workspace_member" && body.workspaceId)) &&
+    (body.grantScope === MODEL_GROUP_GRANT_SCOPE.WORKSPACE ||
+      body.grantScope === MODEL_GROUP_GRANT_SCOPE.ACTOR ||
+      (body.grantScope === MODEL_GROUP_GRANT_SCOPE.WORKSPACE_MEMBER &&
+        body.workspaceId)) &&
     body.workspaceId !== callerWorkspaceId &&
     !isPlatformModelAdmin
   ) {
@@ -563,7 +565,7 @@ export function registerModelGroupRoutes(app: FastifyInstance) {
         if (!targetAllowed) return
         const grant = await issueModelGroupGrant(group.id, {
           ...body,
-          ...(body.grantScope === "workspace_member" &&
+          ...(body.grantScope === MODEL_GROUP_GRANT_SCOPE.WORKSPACE_MEMBER &&
           !body.workspaceId &&
           !isPlatformModelAdmin
             ? { workspaceId: callerWorkspaceId }
@@ -1561,7 +1563,7 @@ export function registerModelGroupRoutes(app: FastifyInstance) {
         if (!targetAllowed) return
         const grant = await issueModelGroupGrant(group.id, {
           ...body,
-          ...(body.grantScope === "workspace_member" &&
+          ...(body.grantScope === MODEL_GROUP_GRANT_SCOPE.WORKSPACE_MEMBER &&
           !body.workspaceId &&
           !isPlatformModelAdmin
             ? { workspaceId: callerWorkspaceId }
