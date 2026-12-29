@@ -99,6 +99,105 @@ function assertConversationOnlyScope(scope: SubjectRef | undefined) {
   }
 }
 
+async function assertSubjectBelongsToWorkspace(
+  run: KyselyDb | Executor,
+  workspaceId: string,
+  ref: SubjectRef,
+  role: "subject" | "scope"
+): Promise<void> {
+  switch (ref.kind) {
+    case SUBJECT_KIND.WORKSPACE: {
+      if (ref.workspaceId !== workspaceId) {
+        throw new Error(
+          `Invalid grant ${role}: workspace ${ref.workspaceId} does not match target workspace ${workspaceId}`
+        )
+      }
+      return
+    }
+    case SUBJECT_KIND.WORKSPACE_MEMBER: {
+      const member = await run
+        .selectFrom("workspaceMembers")
+        .select("workspaceId")
+        .where("id", "=", ref.workspaceMemberId)
+        .executeTakeFirst()
+      if (!member || member.workspaceId !== workspaceId) {
+        throw new Error(
+          `Invalid grant ${role}: workspace_member ${ref.workspaceMemberId} does not belong to workspace ${workspaceId}`
+        )
+      }
+      return
+    }
+    case SUBJECT_KIND.ACTOR: {
+      const actor = await run
+        .selectFrom("workspaceResourcesLive")
+        .select("workspaceId")
+        .where("id", "=", ref.actorId)
+        .where("kind", "=", WORKSPACE_RESOURCE_KIND.ACTOR)
+        .executeTakeFirst()
+      if (!actor || actor.workspaceId !== workspaceId) {
+        throw new Error(
+          `Invalid grant ${role}: actor ${ref.actorId} does not belong to workspace ${workspaceId}`
+        )
+      }
+      return
+    }
+    case SUBJECT_KIND.REMOTE_AGENT: {
+      const remoteAgent = await run
+        .selectFrom("workspaceResourcesLive")
+        .select("workspaceId")
+        .where("id", "=", ref.remoteAgentId)
+        .where("kind", "=", WORKSPACE_RESOURCE_KIND.REMOTE_AGENT)
+        .executeTakeFirst()
+      if (!remoteAgent || remoteAgent.workspaceId !== workspaceId) {
+        throw new Error(
+          `Invalid grant ${role}: remote_agent ${ref.remoteAgentId} does not belong to workspace ${workspaceId}`
+        )
+      }
+      return
+    }
+    case SUBJECT_KIND.CONVERSATION: {
+      const conversation = await run
+        .selectFrom("conversationsLive")
+        .select("workspaceId")
+        .where("id", "=", ref.conversationId)
+        .executeTakeFirst()
+      if (!conversation || conversation.workspaceId !== workspaceId) {
+        throw new Error(
+          `Invalid grant ${role}: conversation ${ref.conversationId} does not belong to workspace ${workspaceId}`
+        )
+      }
+      return
+    }
+    default: {
+      throw new Error(
+        `Invalid grant ${role}: unsupported subject kind ${ref.kind} for workspace ${workspaceId}`
+      )
+    }
+  }
+}
+
+export async function validateWorkspaceResourceGrantTarget(
+  run: KyselyDb | Executor,
+  workspaceId: string,
+  target: ScopedTarget
+): Promise<void> {
+  assertConversationOnlyScope(target.scope)
+  await assertSubjectBelongsToWorkspace(
+    run,
+    workspaceId,
+    target.subject,
+    "subject"
+  )
+  if (target.scope) {
+    await assertSubjectBelongsToWorkspace(
+      run,
+      workspaceId,
+      target.scope,
+      "scope"
+    )
+  }
+}
+
 async function resolveTargetSubjects(
   run: KyselyDb | Executor,
   target: ScopedTarget
@@ -133,7 +232,11 @@ export async function insertWorkspaceResourceGrant(
   run: KyselyDb,
   input: InsertWorkspaceResourceGrantInput
 ): Promise<WorkspaceResourceGrantRow> {
-  assertConversationOnlyScope(input.target.scope)
+  await validateWorkspaceResourceGrantTarget(
+    run,
+    input.workspaceId,
+    input.target
+  )
   const { subjectId, scopeSubjectId } = await resolveTargetSubjects(
     run,
     input.target

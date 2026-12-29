@@ -97,6 +97,21 @@ import {
 
 const log = createLogger("session-thinking")
 
+const DECREMENT_ACTOR_SESSIONS_SCRIPT = `
+local val = redis.call("GET", KEYS[1])
+if not val then return 0 end
+local num = tonumber(val)
+if not num or num <= 1 then
+  redis.call("DEL", KEYS[1])
+  return 0
+end
+return redis.call("DECR", KEYS[1])
+`
+
+async function decrementActorSessions(actorSessionsKey: string): Promise<void> {
+  await redis.eval(DECREMENT_ACTOR_SESSIONS_SCRIPT, 1, actorSessionsKey)
+}
+
 /**
  * Delay before re-attempting a session whose lock was held by another worker
  * while wakeups were still pending. Long enough to let a normal turn's
@@ -317,7 +332,7 @@ export function startSessionThinkingWorker() {
 
       const maxSessions = await getActorMaxSessions(actorId)
       if (currentCount > maxSessions) {
-        await redis.decr(actorSessionsKey)
+        await decrementActorSessions(actorSessionsKey)
         await releaseLock(redis, sessionLock)
         throw new Error(
           `Actor ${actorId} concurrent limit (${maxSessions}) reached, will retry`
@@ -1193,7 +1208,9 @@ export function startSessionThinkingWorker() {
                 // a second worker runs the same session.
                 lockLost = true
                 log.warn(`lost session lock for ${sessionId}; aborting turn`)
+                return
               }
+              await redis.pexpire(actorSessionsKey, SESSION_LOCK_TTL * 2)
             } catch {
               // Treat a renew error as a lost lock too — safer to bail than to
               // keep acting while unsure we still hold it.
@@ -1772,7 +1789,7 @@ export function startSessionThinkingWorker() {
         // so the fenced renew covered the whole critical section.
         if (lockRefreshInterval) clearInterval(lockRefreshInterval)
         await releaseLock(redis, sessionLock)
-        await redis.decr(actorSessionsKey)
+        await decrementActorSessions(actorSessionsKey)
         if (requeueAfterUnlock) {
           // This requeue drains wakeups that may belong to OTHER requests/users
           // (a wakeup arriving while this session was 'running' enqueues no job

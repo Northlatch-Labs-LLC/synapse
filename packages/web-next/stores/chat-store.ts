@@ -264,7 +264,9 @@ let persistPromise: Promise<void> = Promise.resolve()
 let bootstrapPromise: Promise<void> | null = null
 let bootstrapWorkspaceId: string | null = null
 let syncPromise: Promise<void> | null = null
+let outboxFlushPromise: Promise<void> | null = null
 let outboxRetryTimer: ReturnType<typeof setTimeout> | null = null
+let activeEpoch = 0
 
 // Monotonic floor for optimistic message sort keys. Never decreases, so a
 // backward wall-clock jump can never mint a key below an earlier still-pending
@@ -360,16 +362,22 @@ function queuePersistSnapshot(
     return Promise.resolve()
   }
 
+  const epoch = activeEpoch
   persistPromise = persistPromise
-    .then(() =>
-      updateStoredChatQueueState(nextQueueState.workspaceId, (currentState) =>
-        mergeStoredQueueTransition(
-          currentState,
-          previousQueueState,
-          nextQueueState
-        )
+    .then(() => {
+      if (epoch !== activeEpoch) {
+        return
+      }
+      return updateStoredChatQueueState(
+        nextQueueState.workspaceId,
+        (currentState) =>
+          mergeStoredQueueTransition(
+            currentState,
+            previousQueueState,
+            nextQueueState
+          )
       )
-    )
+    })
     .catch(() => undefined)
 
   return persistPromise
@@ -1685,10 +1693,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
   loadedMessageItems: [],
 
   deactivate: () => {
+    activeEpoch += 1
     clearOutboxRetryTimer()
     bootstrapPromise = null
     bootstrapWorkspaceId = null
     syncPromise = null
+    outboxFlushPromise = null
+    needsResync = false
 
     set({
       activeWorkspaceId: null,
@@ -1721,6 +1732,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return bootstrapPromise
     }
 
+    const epoch = activeEpoch
     bootstrapWorkspaceId = workspaceId
     bootstrapPromise = (async () => {
       if (shouldShowLoading) {
@@ -1738,7 +1750,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         (await loadStoredChatQueueState(workspaceId).catch(() => null)) ||
         createEmptyStoredChatQueueState(workspaceId)
 
-      if (get().activeWorkspaceId && get().activeWorkspaceId !== workspaceId) {
+      if (
+        epoch !== activeEpoch ||
+        (get().activeWorkspaceId && get().activeWorkspaceId !== workspaceId)
+      ) {
         return
       }
 
@@ -1753,7 +1768,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         baseSnapshot
       )
 
-      if (get().activeWorkspaceId && get().activeWorkspaceId !== workspaceId) {
+      if (
+        epoch !== activeEpoch ||
+        (get().activeWorkspaceId && get().activeWorkspaceId !== workspaceId)
+      ) {
         return
       }
 
@@ -1765,13 +1783,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
       await get().syncFromServer(workspaceId)
     })()
       .catch((error) => {
+        if (epoch !== activeEpoch) {
+          return
+        }
         clientLog.error("Failed to load conversations:", error)
         set({
           loadingConversations: false,
         })
       })
       .finally(() => {
-        if (bootstrapWorkspaceId === workspaceId) {
+        if (epoch === activeEpoch && bootstrapWorkspaceId === workspaceId) {
           bootstrapWorkspaceId = null
           bootstrapPromise = null
         }
@@ -2030,6 +2051,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   flushOutbox: async (workspaceId) => {
+    if (outboxFlushPromise) {
+      return outboxFlushPromise
+    }
+
     const snapshot = get().snapshot
     if (!snapshot) {
       return
@@ -2040,40 +2065,57 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     clearOutboxRetryTimer()
 
-    const base = snapshot
-    const targetConversationId = get().selectedConversationId
-    const result = await flushOutboxInternal(
-      base,
-      targetConversationId,
-      get().loadedMessageItems
-    )
-
-    // Rebase onto the LATEST snapshot via a base-aware 3-way merge: a kick
-    // (membership.updated) may have pruned/tombstoned a conversation, or the
-    // user may have queued a NEW outbox message, while the POST was in flight.
-    // Writing result.snapshot directly would reinsert removed state or drop the
-    // new message.
-    set((state) => {
-      if (!state.snapshot) {
-        return state
+    const epoch = activeEpoch
+    const run = (async () => {
+      const base = get().snapshot
+      if (!base || (workspaceId && base.workspaceId !== workspaceId)) {
+        return
       }
-      const merged = rebaseQueueFieldsOntoLatest(
+      const targetConversationId = get().selectedConversationId
+      const result = await flushOutboxInternal(
         base,
-        state.snapshot,
-        result.snapshot
+        targetConversationId,
+        get().loadedMessageItems
       )
-      void queuePersistSnapshot(state.snapshot, merged)
-      return createStateFromSnapshot(state, merged, {
-        loadedMessageItems:
-          targetConversationId === state.selectedConversationId
-            ? result.loadedMessageItems
-            : state.loadedMessageItems,
+
+      if (epoch !== activeEpoch) {
+        return
+      }
+
+      // Rebase onto the LATEST snapshot via a base-aware 3-way merge: a kick
+      // (membership.updated) may have pruned/tombstoned a conversation, or the
+      // user may have queued a NEW outbox message, while the POST was in flight.
+      // Writing result.snapshot directly would reinsert removed state or drop the
+      // new message.
+      set((state) => {
+        if (!state.snapshot) {
+          return state
+        }
+        const merged = rebaseQueueFieldsOntoLatest(
+          base,
+          state.snapshot,
+          result.snapshot
+        )
+        void queuePersistSnapshot(state.snapshot, merged)
+        return createStateFromSnapshot(state, merged, {
+          loadedMessageItems:
+            targetConversationId === state.selectedConversationId
+              ? result.loadedMessageItems
+              : state.loadedMessageItems,
+        })
       })
+
+      if (result.retryAttemptCount !== null) {
+        scheduleOutboxRetry(result.retryAttemptCount)
+      }
+    })().finally(() => {
+      if (outboxFlushPromise === run) {
+        outboxFlushPromise = null
+      }
     })
 
-    if (result.retryAttemptCount !== null) {
-      scheduleOutboxRetry(result.retryAttemptCount)
-    }
+    outboxFlushPromise = run
+    return run
   },
 
   syncFromServer: async (workspaceId) => {
@@ -2089,11 +2131,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return syncPromise
     }
 
+    const epoch = activeEpoch
     needsResync = false
     set({ syncing: true })
     syncPromise = (async () => {
       const startSnapshot = get().snapshot
       if (
+        epoch !== activeEpoch ||
         !startSnapshot ||
         startSnapshot.workspaceId !== effectiveWorkspaceId
       ) {
@@ -2121,6 +2165,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
           cursor,
           limit: 200,
         })
+
+        if (epoch !== activeEpoch) {
+          return
+        }
 
         const pageCursor = response.nextCursor
         set((state) => {
@@ -2193,6 +2241,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         hasMore = response.hasMore
       }
 
+      if (epoch !== activeEpoch) {
+        return
+      }
+
       // Refresh the in-memory live cursor so the next live frame isn't
       // misjudged as a gap (persisted cursor moved; liveCursor must follow).
       setLiveCursor(effectiveWorkspaceId, cursor)
@@ -2203,6 +2255,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // preserve a read/message queued concurrently).
       const readBase = get().snapshot ?? startSnapshot
       const afterReads = await flushPendingReadsInternal(readBase)
+      if (epoch !== activeEpoch) {
+        return
+      }
       set((state) => {
         if (!state.snapshot) {
           return state
@@ -2220,40 +2275,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
         return createStateFromSnapshot(state, merged)
       })
 
-      const outboxBase = get().snapshot ?? startSnapshot
-      const targetConversationId = get().selectedConversationId
-      const outboxResult = await flushOutboxInternal(
-        outboxBase,
-        targetConversationId,
-        get().loadedMessageItems
-      )
-      set((state) => {
-        if (!state.snapshot) {
-          return state
-        }
-        const previous = state.snapshot
-        const merged = rebaseQueueFieldsOntoLatest(
-          outboxBase,
-          previous,
-          outboxResult.snapshot
-        )
-        void queuePersistSnapshot(previous, merged)
-        return createStateFromSnapshot(state, merged, {
-          loadedMessageItems:
-            targetConversationId === state.selectedConversationId
-              ? outboxResult.loadedMessageItems
-              : state.loadedMessageItems,
-        })
-      })
-
-      if (outboxResult.retryAttemptCount !== null) {
-        scheduleOutboxRetry(outboxResult.retryAttemptCount)
-      }
+      await get().flushOutbox(effectiveWorkspaceId)
     })()
       .catch((error) => {
+        if (epoch !== activeEpoch) {
+          return
+        }
         clientLog.error("Failed to sync chat inbox:", error)
       })
       .finally(() => {
+        if (epoch !== activeEpoch) {
+          return
+        }
         syncPromise = null
         set({ syncing: false })
         // A live gap arrived mid-sync; the drain resumed below it, so run once

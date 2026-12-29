@@ -619,20 +619,84 @@ export async function importGitHubSkillPackage(input: {
   }
 }
 
-async function readZipEntries(buffer: Buffer): Promise<string[]> {
-  const archive = await unzipper.Open.buffer(buffer)
-  return archive.files
-    .filter((entry: any) => entry.type === "File")
-    .map((entry: any) => String(entry.path).replace(/\\/g, "/"))
+const MAX_CLAWHUB_ZIP_ENTRIES = 512
+const MAX_CLAWHUB_ZIP_ENTRY_BYTES = 8 * 1024 * 1024
+const MAX_CLAWHUB_ZIP_TOTAL_BYTES = 32 * 1024 * 1024
+
+type ValidatedZipArchive = {
+  entryPaths: string[]
+  entriesByPath: Map<string, unzipper.File>
 }
 
-async function readZipEntryText(buffer: Buffer, path: string) {
+async function openValidatedZipArchive(
+  buffer: Buffer
+): Promise<ValidatedZipArchive> {
   const archive = await unzipper.Open.buffer(buffer)
-  const entry = archive.files.find((candidate: any) => candidate.path === path)
-  if (!entry) {
-    throw new Error(`Zip entry "${path}" not found`)
+  if (archive.files.length > MAX_CLAWHUB_ZIP_ENTRIES) {
+    throw new Error(
+      `Clawhub skill archive exceeds max entry count (${archive.files.length} > ${MAX_CLAWHUB_ZIP_ENTRIES})`
+    )
   }
-  return (await entry.buffer()).toString("utf8")
+  const entryPaths: string[] = []
+  const entriesByPath = new Map<string, unzipper.File>()
+  let totalDeclaredBytes = 0
+
+  for (const entry of archive.files) {
+    if (entry.type !== "File") continue
+    const normalizedPath = String(entry.path).replace(/\\/g, "/")
+    const declaredSize = Number(entry.uncompressedSize ?? 0)
+    if (declaredSize > MAX_CLAWHUB_ZIP_ENTRY_BYTES) {
+      throw new Error(
+        `Clawhub skill archive entry "${normalizedPath}" exceeds per-entry size cap (${declaredSize} > ${MAX_CLAWHUB_ZIP_ENTRY_BYTES})`
+      )
+    }
+    totalDeclaredBytes += declaredSize
+    if (totalDeclaredBytes > MAX_CLAWHUB_ZIP_TOTAL_BYTES) {
+      throw new Error(
+        `Clawhub skill archive exceeds max total uncompressed size (${totalDeclaredBytes} > ${MAX_CLAWHUB_ZIP_TOTAL_BYTES})`
+      )
+    }
+    entryPaths.push(normalizedPath)
+    entriesByPath.set(normalizedPath, entry)
+  }
+
+  return { entryPaths, entriesByPath }
+}
+
+async function readZipEntryBuffer(
+  entry: unzipper.File,
+  path: string,
+  maxBytes: number
+): Promise<Buffer> {
+  const declaredSize = Number(entry.uncompressedSize ?? 0)
+  if (declaredSize > maxBytes) {
+    throw new Error(
+      `Clawhub skill archive entry "${path}" exceeds size cap (${declaredSize} > ${maxBytes})`
+    )
+  }
+
+  const stream = entry.stream()
+  const chunks: Buffer[] = []
+  let totalBytes = 0
+
+  try {
+    for await (const chunk of stream) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      totalBytes += buf.length
+      if (totalBytes > maxBytes) {
+        stream.destroy()
+        throw new Error(
+          `Clawhub skill archive entry "${path}" exceeds size cap (${totalBytes} > ${maxBytes})`
+        )
+      }
+      chunks.push(buf)
+    }
+  } catch (err) {
+    stream.destroy()
+    throw err
+  }
+
+  return Buffer.concat(chunks)
 }
 
 async function importClawhubArchiveBuffer(params: {
@@ -641,8 +705,25 @@ async function importClawhubArchiveBuffer(params: {
   requestedOwnerId?: string
   requestedVersion?: string
 }): Promise<ImportedMirrorSkillPackage> {
-  const entryPaths = await readZipEntries(params.buffer)
-  const metaText = await readZipEntryText(params.buffer, "_meta.json")
+  const { entryPaths, entriesByPath } = await openValidatedZipArchive(
+    params.buffer
+  )
+  const metaEntry = entriesByPath.get("_meta.json")
+  if (!metaEntry) {
+    throw new Error('Zip entry "_meta.json" not found')
+  }
+  const metaBuffer = await readZipEntryBuffer(
+    metaEntry,
+    "_meta.json",
+    MAX_CLAWHUB_ZIP_ENTRY_BYTES
+  )
+  let totalActualBytes = metaBuffer.length
+  if (totalActualBytes > MAX_CLAWHUB_ZIP_TOTAL_BYTES) {
+    throw new Error(
+      `Clawhub skill archive exceeds max total uncompressed size (${totalActualBytes} > ${MAX_CLAWHUB_ZIP_TOTAL_BYTES})`
+    )
+  }
+  const metaText = metaBuffer.toString("utf8")
   const meta = parseClawhubMirrorMetaJson(metaText)
 
   if (!meta.slug) {
@@ -675,18 +756,23 @@ async function importClawhubArchiveBuffer(params: {
   const publishedAt = meta.publishedAt || meta.latest?.publishedAt || null
   const commitUrl = meta.latest?.commit || null
 
-  const archive = await unzipper.Open.buffer(params.buffer)
   const skillFiles = await mapWithConcurrency(
     entryPaths.filter((path: string) => !isIgnoredClawhubPath(path)),
     8,
     async (path) => {
-      const entry = archive.files.find(
-        (candidate: any) => candidate.path === path
-      )
+      const entry = entriesByPath.get(path)
       if (!entry) {
         throw new Error(`Archive entry "${path}" not found`)
       }
-      const fileBuffer = Buffer.from(await entry.buffer())
+      const remainingBudget = MAX_CLAWHUB_ZIP_TOTAL_BYTES - totalActualBytes
+      const entryCap = Math.min(MAX_CLAWHUB_ZIP_ENTRY_BYTES, remainingBudget)
+      const fileBuffer = await readZipEntryBuffer(entry, path, entryCap)
+      totalActualBytes += fileBuffer.length
+      if (totalActualBytes > MAX_CLAWHUB_ZIP_TOTAL_BYTES) {
+        throw new Error(
+          `Clawhub skill archive exceeds max total uncompressed size (${totalActualBytes} > ${MAX_CLAWHUB_ZIP_TOTAL_BYTES})`
+        )
+      }
       return convertBufferToSkillFile(path, fileBuffer, {
         sourceType: "clawhub",
         ownerId: meta.ownerId || params.requestedOwnerId || null,

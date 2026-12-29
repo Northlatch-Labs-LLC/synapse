@@ -90,6 +90,15 @@ interface ManagedTunnel {
   intentionallyStopped: boolean
 }
 
+function escapeTomlString(value: string, fieldName: string): string {
+  if (/[\r\n]/.test(value)) {
+    throw new Error(
+      `Invalid ${fieldName} for frpc config: CR/LF characters are not allowed`
+    )
+  }
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+}
+
 function buildFrpcConfig(opts: {
   serverAddr: string
   serverPort: number
@@ -98,20 +107,28 @@ function buildFrpcConfig(opts: {
   localPort: number
   vhostHost: string
 }): string {
+  const serverAddr = escapeTomlString(opts.serverAddr, "serverAddr")
+  const authToken = escapeTomlString(opts.authToken, "authToken")
+  const registrationToken = escapeTomlString(
+    opts.registrationToken,
+    "registrationToken"
+  )
+  const vhostHost = escapeTomlString(opts.vhostHost, "vhostHost")
+
   return [
-    `serverAddr = "${opts.serverAddr}"`,
+    `serverAddr = "${serverAddr}"`,
     `serverPort = ${opts.serverPort}`,
     `auth.method = "token"`,
-    `auth.token = "${opts.authToken}"`,
+    `auth.token = "${authToken}"`,
     ``,
     `[[proxies]]`,
-    `name = "device-${opts.registrationToken}"`,
+    `name = "device-${registrationToken}"`,
     `type = "http"`,
     `localIP = "127.0.0.1"`,
     `localPort = ${opts.localPort}`,
-    `customDomains = ["${opts.vhostHost}"]`,
+    `customDomains = ["${vhostHost}"]`,
     `# device runtime listens on loopback; frps routes /d/<token>/* to it.`,
-    `locations = ["/d/${opts.registrationToken}"]`,
+    `locations = ["/d/${registrationToken}"]`,
     ``,
   ].join("\n")
 }
@@ -123,19 +140,17 @@ export function createFrpTunnelAdapter(
 
   return {
     async start(startOpts: TunnelStartOptions): Promise<TunnelHandle> {
+      const frpcConfig = buildFrpcConfig({
+        serverAddr: opts.serverAddr,
+        serverPort: opts.serverPort,
+        authToken: opts.authToken,
+        registrationToken: startOpts.registrationToken,
+        localPort: startOpts.localPort,
+        vhostHost: opts.vhostHost,
+      })
       const tmpDir = mkdtempSync(join(tmpdir(), "synapse-frpc-"))
       const configPath = join(tmpDir, "frpc.toml")
-      writeFileSync(
-        configPath,
-        buildFrpcConfig({
-          serverAddr: opts.serverAddr,
-          serverPort: opts.serverPort,
-          authToken: opts.authToken,
-          registrationToken: startOpts.registrationToken,
-          localPort: startOpts.localPort,
-          vhostHost: opts.vhostHost,
-        })
-      )
+      writeFileSync(configPath, frpcConfig)
 
       const internalBase = (
         opts.internalBaseUrl ?? "http://tunnel-edge:8080"
