@@ -23,6 +23,7 @@ import { TransportAccountResponseSchema } from "@synapse/shared/schemas"
 import { appRoute } from "../../../infrastructure/http/route.js"
 import { config } from "../../../config/index.js"
 import { createLogger } from "../../../infrastructure/logger/index.js"
+import { assertPublicHost } from "../../../infrastructure/storage/ssrf.js"
 import {
   createTransportAccount,
   getTransportAccountById,
@@ -45,6 +46,19 @@ const log = createLogger("im.telegram")
 /** Confirm the token and learn the bot username (getMe probe). */
 async function probeBot(creds: TelegramCredentials): Promise<TelegramBotInfo> {
   return callMethod<TelegramBotInfo>(creds, "getMe", {})
+}
+
+async function assertValidPublicApiRoot(apiRoot: string): Promise<void> {
+  let parsed: URL
+  try {
+    parsed = new URL(apiRoot)
+  } catch {
+    throw new Error("apiRoot must be a valid URL")
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`apiRoot must use http: or https: (got ${parsed.protocol})`)
+  }
+  await assertPublicHost(parsed.hostname)
 }
 
 /**
@@ -144,7 +158,19 @@ export default async function imTelegramController(
       if (body.webhookSecretToken) {
         creds.webhookSecretToken = body.webhookSecretToken
       }
-      if (body.apiRoot) creds.apiRoot = body.apiRoot.replace(/\/+$/, "")
+      if (body.apiRoot) {
+        const apiRoot = body.apiRoot.replace(/\/+$/, "")
+        try {
+          await assertValidPublicApiRoot(apiRoot)
+        } catch (err) {
+          reply.status(400).send({
+            error: "invalid_telegram_credentials",
+            message: `Invalid apiRoot: ${err instanceof Error ? err.message : String(err)}`,
+          })
+          return
+        }
+        creds.apiRoot = apiRoot
+      }
 
       // Live probe: confirm the token + learn the bot username.
       let botInfo: TelegramBotInfo
@@ -214,6 +240,18 @@ export default async function imTelegramController(
         accountId: string
       }
       const body = updateTelegramAccountSchema.parse(request.body)
+
+      if (body.apiRoot) {
+        try {
+          await assertValidPublicApiRoot(body.apiRoot.replace(/\/+$/, ""))
+        } catch (err) {
+          reply.status(400).send({
+            error: "invalid_telegram_credentials",
+            message: `Invalid apiRoot: ${err instanceof Error ? err.message : String(err)}`,
+          })
+          return
+        }
+      }
 
       // Only include credentials if at least one field was supplied —
       // otherwise the service treats the JSONB column as a total replacement

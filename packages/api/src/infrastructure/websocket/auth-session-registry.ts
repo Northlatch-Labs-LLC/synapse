@@ -22,6 +22,8 @@ const clientIdsBySessionId = new Map<string, Set<string>>()
 const clientIdsByUserId = new Map<string, Set<string>>()
 
 let subscriptionStarted = false
+let subscriptionInitPromise: Promise<void> | null = null
+let messageListenerAttached = false
 
 function addIndex(
   map: Map<string, Set<string>>,
@@ -79,25 +81,39 @@ function applyControlMessage(message: AuthSessionControlMessage) {
   )
 }
 
+function handleAuthSessionControlMessage(channel: string, rawMessage: string) {
+  if (channel !== AUTH_SESSION_CONTROL_CHANNEL) return
+
+  try {
+    const message = parseAuthSessionControlMessage(rawMessage)
+    applyControlMessage(message)
+  } catch (error) {
+    log.error(
+      { err: error },
+      "[auth-session-registry] Failed to parse control message"
+    )
+  }
+}
+
 export async function initAuthSessionRegistry() {
   if (subscriptionStarted) return
-  subscriptionStarted = true
+  if (subscriptionInitPromise) return subscriptionInitPromise
 
-  redisSub.on("message", (channel: string, rawMessage: string) => {
-    if (channel !== AUTH_SESSION_CONTROL_CHANNEL) return
+  if (!messageListenerAttached) {
+    redisSub.on("message", handleAuthSessionControlMessage)
+    messageListenerAttached = true
+  }
 
+  subscriptionInitPromise = (async () => {
     try {
-      const message = parseAuthSessionControlMessage(rawMessage)
-      applyControlMessage(message)
-    } catch (error) {
-      log.error(
-        { err: error },
-        "[auth-session-registry] Failed to parse control message"
-      )
+      await redisSub.subscribe(AUTH_SESSION_CONTROL_CHANNEL)
+      subscriptionStarted = true
+    } finally {
+      subscriptionInitPromise = null
     }
-  })
+  })()
 
-  await redisSub.subscribe(AUTH_SESSION_CONTROL_CHANNEL)
+  return subscriptionInitPromise
 }
 
 export function registerAuthenticatedSocket(input: LiveAuthSocket) {

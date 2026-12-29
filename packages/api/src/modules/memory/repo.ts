@@ -866,16 +866,23 @@ async function insertMemoryItemPartsOn(
 
 async function maybeMarkSupersededOn(
   executor: Executor,
-  memoryItemId?: string
+  params: {
+    workspaceId: string
+    memorySpaceId: string
+    memoryItemId?: string
+  }
 ) {
-  if (!memoryItemId) return
+  if (!params.memoryItemId) return
   await executor.executeQuery(
     db
       .updateTable("memoryItems")
       .set({
         state: "superseded",
       })
-      .where("id", "=", memoryItemId)
+      .where("id", "=", params.memoryItemId)
+      .where("workspaceId", "=", params.workspaceId)
+      .where("memorySpaceId", "=", params.memorySpaceId)
+      .where("deletedAt", "is", null)
   )
 }
 
@@ -941,7 +948,11 @@ export async function createMemoryItemTx(params: {
       })
     )
     await insertMemoryItemPartsOn(trx, params.memoryItemId, params.parts)
-    await maybeMarkSupersededOn(trx, params.supersedesMemoryId)
+    await maybeMarkSupersededOn(trx, {
+      workspaceId: params.workspaceId,
+      memorySpaceId: space.id,
+      memoryItemId: params.supersedesMemoryId,
+    })
   })
 }
 
@@ -952,6 +963,7 @@ export async function createMemoryItemTx(params: {
  */
 export async function updateMemoryItemTx(params: {
   workspaceId: string
+  memorySpaceId: string
   memoryId: string
   category: MemoryItemsCategory
   state: MemoryItemsState
@@ -999,7 +1011,11 @@ export async function updateMemoryItemTx(params: {
       trx
     )
     await insertMemoryItemPartsOn(trx, params.memoryId, params.parts)
-    await maybeMarkSupersededOn(trx, params.supersedesMemoryId)
+    await maybeMarkSupersededOn(trx, {
+      workspaceId: params.workspaceId,
+      memorySpaceId: params.memorySpaceId,
+      memoryItemId: params.supersedesMemoryId,
+    })
   })
 }
 

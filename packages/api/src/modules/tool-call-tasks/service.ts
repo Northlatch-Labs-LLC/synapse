@@ -26,11 +26,12 @@ import {
   selectPrincipalSubjectForDeliveryDefault,
   selectSessionStatusRow,
   selectToolCallTaskByIdDefault,
+  selectToolCallTaskByIdForUpdate,
   selectToolCallTaskForSessionDefault,
   selectToolCallTaskOutputChunksDefault,
   selectToolCallTasksForSessionDefault,
   setToolCallTaskCompletionItem,
-  updateToolCallTaskRowDefault,
+  updateToolCallTaskRow,
   withDbTransaction,
 } from "./repo.js"
 import type {
@@ -463,84 +464,110 @@ async function updateToolCallTaskRecord(
     lastOutputAt?: Timestamp | null
   }
 ) {
-  const existing = await getToolCallTask(taskId)
-  if (!existing) {
-    throw new Error(`Tool-call task ${taskId} not found`)
-  }
+  const { existing, row } = await withDbTransaction(async (trx) => {
+    const lockedRow = await selectToolCallTaskByIdForUpdate(trx, taskId)
+    const existingRecord = presentToolCallTask(lockedRow)
+    if (!existingRecord) {
+      throw new Error(`Tool-call task ${taskId} not found`)
+    }
 
-  const nextStatus = params.lifecycleStatus || existing.lifecycleStatus
-  const transitioningToTerminal =
-    params.lifecycleStatus !== undefined &&
-    TERMINAL_TOOL_CALL_TASK_STATUSES.has(params.lifecycleStatus)
+    const nextStatus = params.lifecycleStatus || existingRecord.lifecycleStatus
 
-  const nextMetadata =
-    params.metadata !== undefined
-      ? {
-          ...existing.metadata,
-          ...params.metadata,
-        }
-      : existing.metadata
+    const nextMetadata =
+      params.metadata !== undefined
+        ? {
+            ...existingRecord.metadata,
+            ...params.metadata,
+          }
+        : existingRecord.metadata
 
-  const nextCompletedAt = TERMINAL_TOOL_CALL_TASK_STATUSES.has(nextStatus)
-    ? // datetime-ok: first terminalization stamps completion = now when no prior
-      // completedAt exists (legitimate domain default, not a value-masking fallback).
-      toDate(existing.completedAt) || new Date()
-    : toDate(existing.completedAt)
+    const nextCompletedAt = TERMINAL_TOOL_CALL_TASK_STATUSES.has(nextStatus)
+      ? // datetime-ok: first terminalization stamps completion = now when no prior
+        // completedAt exists (legitimate domain default, not a value-masking fallback).
+        toDate(existingRecord.completedAt) || new Date()
+      : toDate(existingRecord.completedAt)
 
-  // Terminal guard as a SQL predicate: only mutate a task that is NOT already
-  // terminal. Zero rows back = idempotent no-op (concurrent resolve / cancel /
-  // TTL sweep already finished it). This is what makes terminalization safe to
-  // retry after the task has already reached a terminal lifecycle. The guard is
-  // applied by the repo writer when `requireNonTerminal` is true — any
-  // status-changing write must not touch an already-terminal row.
-  const row = await updateToolCallTaskRowDefault(
-    taskId,
-    {
-      lifecycleStatus: nextStatus,
-      outcome:
-        params.outcome ??
-        (existing.outcome as ToolCallTaskOutcome | undefined) ??
-        null,
-      statusMessage: params.statusMessage ?? existing.statusMessage ?? null,
-      supportsCancel: params.supportsCancel ?? existing.supportsCancel,
-      supportsOutputTail:
-        params.supportsOutputTail ?? existing.supportsOutputTail,
-      immediateResultPayload: (params.immediateResultPayload ??
-        existing.immediateResultPayload ??
-        {}) as ToolCallTaskImmediateResultPayload,
-      finalResultPayload: (params.finalResultPayload ??
-        existing.finalResultPayload ??
-        {}) as ToolCallTaskFinalResultPayload,
-      finalErrorPayload: (params.finalErrorPayload ??
-        existing.finalErrorPayload ??
-        {}) as ToolCallTaskFinalErrorPayload,
-      metadata: nextMetadata as ToolCallTaskMetadata,
-      conversationItemId:
-        params.conversationItemId ?? existing.conversationItemId ?? null,
-      completionItemId:
-        params.completionItemId ?? existing.completionItemId ?? null,
-      resolvedByParticipantId:
-        params.resolvedByParticipantId ??
-        existing.resolvedByParticipantId ??
-        null,
-      resolvedAt: toDate(params.resolvedAt ?? existing.resolvedAt ?? null),
-      deadlineAt: toDate(params.deadlineAt ?? existing.deadlineAt ?? null),
-      expiresAt: toDate(params.expiresAt ?? existing.expiresAt ?? null),
-      retentionTtlMs: params.retentionTtlMs ?? existing.retentionTtlMs ?? null,
-      retainUntil: toDate(params.retainUntil ?? existing.retainUntil ?? null),
-      cancelRequestedAt: toDate(
-        params.cancelRequestedAt ?? existing.cancelRequestedAt ?? null
-      ),
-      cancelReason: params.cancelReason ?? existing.cancelReason ?? null,
-      lastOutputSeq: params.lastOutputSeq ?? existing.lastOutputSeq ?? 0,
-      lastOutputAt: toDate(
-        params.lastOutputAt ?? existing.lastOutputAt ?? null
-      ),
-      completedAt: nextCompletedAt,
-      updatedAt: new Date(),
-    },
-    { requireNonTerminal: params.lifecycleStatus !== undefined }
-  )
+    const currentOutputSeq = existingRecord.lastOutputSeq ?? 0
+    const nextLastOutputSeq =
+      params.lastOutputSeq !== undefined
+        ? Math.max(currentOutputSeq, params.lastOutputSeq)
+        : currentOutputSeq
+    const shouldAdvanceOutputAt =
+      params.lastOutputAt !== undefined &&
+      (params.lastOutputSeq === undefined ||
+        params.lastOutputSeq >= currentOutputSeq)
+
+    // Terminal guard as a SQL predicate: only mutate a task that is NOT already
+    // terminal. Zero rows back = idempotent no-op (concurrent resolve / cancel /
+    // TTL sweep already finished it). This is what makes terminalization safe to
+    // retry after the task has already reached a terminal lifecycle. The guard is
+    // applied by the repo writer when `requireNonTerminal` is true — any
+    // status-changing write must not touch an already-terminal row.
+    const updatedRow = await updateToolCallTaskRow(
+      trx,
+      taskId,
+      {
+        lifecycleStatus: nextStatus,
+        outcome:
+          params.outcome ??
+          (existingRecord.outcome as ToolCallTaskOutcome | undefined) ??
+          null,
+        statusMessage:
+          params.statusMessage ?? existingRecord.statusMessage ?? null,
+        supportsCancel: params.supportsCancel ?? existingRecord.supportsCancel,
+        supportsOutputTail:
+          params.supportsOutputTail ?? existingRecord.supportsOutputTail,
+        immediateResultPayload: (params.immediateResultPayload ??
+          existingRecord.immediateResultPayload ??
+          {}) as ToolCallTaskImmediateResultPayload,
+        finalResultPayload: (params.finalResultPayload ??
+          existingRecord.finalResultPayload ??
+          {}) as ToolCallTaskFinalResultPayload,
+        finalErrorPayload: (params.finalErrorPayload ??
+          existingRecord.finalErrorPayload ??
+          {}) as ToolCallTaskFinalErrorPayload,
+        metadata: nextMetadata as ToolCallTaskMetadata,
+        conversationItemId:
+          params.conversationItemId ??
+          existingRecord.conversationItemId ??
+          null,
+        completionItemId:
+          params.completionItemId ?? existingRecord.completionItemId ?? null,
+        resolvedByParticipantId:
+          params.resolvedByParticipantId ??
+          existingRecord.resolvedByParticipantId ??
+          null,
+        resolvedAt: toDate(
+          params.resolvedAt ?? existingRecord.resolvedAt ?? null
+        ),
+        deadlineAt: toDate(
+          params.deadlineAt ?? existingRecord.deadlineAt ?? null
+        ),
+        expiresAt: toDate(params.expiresAt ?? existingRecord.expiresAt ?? null),
+        retentionTtlMs:
+          params.retentionTtlMs ?? existingRecord.retentionTtlMs ?? null,
+        retainUntil: toDate(
+          params.retainUntil ?? existingRecord.retainUntil ?? null
+        ),
+        cancelRequestedAt: toDate(
+          params.cancelRequestedAt ?? existingRecord.cancelRequestedAt ?? null
+        ),
+        cancelReason:
+          params.cancelReason ?? existingRecord.cancelReason ?? null,
+        lastOutputSeq: nextLastOutputSeq,
+        lastOutputAt: toDate(
+          shouldAdvanceOutputAt
+            ? params.lastOutputAt
+            : (existingRecord.lastOutputAt ?? null)
+        ),
+        completedAt: nextCompletedAt,
+        updatedAt: new Date(),
+      },
+      { requireNonTerminal: params.lifecycleStatus !== undefined }
+    )
+
+    return { existing: existingRecord, row: updatedRow }
+  })
 
   // Zero rows = the guard rejected a terminal-row mutation; return current state.
   const updated = presentToolCallTask(row || null) ?? existing

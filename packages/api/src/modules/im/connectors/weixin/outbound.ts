@@ -20,10 +20,12 @@ import {
   type CanonicalPart,
 } from "../../messaging/canonical-message.js"
 import { degradeForCapabilities } from "../../messaging/degradation.js"
+import { ssrfSafeDispatcher } from "../../../../infrastructure/storage/ssrf.js"
 import { readContentBuffer } from "../../../../infrastructure/storage/content-store.js"
 import type { OutboundEndpointRef, OutboundSendResult } from "../types.js"
 import { WEIXIN_MESSAGE_CAPABILITIES } from "./capabilities.js"
 import {
+  assertPublicWeixinUrl,
   buildWeixinHeaders,
   getWeixinCredentialsOrThrow,
   nonEmpty,
@@ -101,10 +103,16 @@ async function sendWeixinItem(params: {
     },
     base_info: buildWeixinBaseInfo(),
   })
-  const response = await fetch(
-    `${params.baseUrl.replace(/\/+$/, "")}/${WEIXIN_ENDPOINTS.SEND_MESSAGE}`,
-    { method: "POST", headers: buildWeixinHeaders(params.token), body }
-  )
+  const targetUrl = `${params.baseUrl.replace(/\/+$/, "")}/${WEIXIN_ENDPOINTS.SEND_MESSAGE}`
+  await assertPublicWeixinUrl(targetUrl, "Weixin send baseUrl")
+  const dispatcher = ssrfSafeDispatcher()
+  const response = await fetch(targetUrl, {
+    method: "POST",
+    headers: buildWeixinHeaders(params.token),
+    body,
+    signal: AbortSignal.timeout(30_000),
+    dispatcher,
+  } as RequestInit & { dispatcher: typeof dispatcher })
   const text = await response.text()
   if (!response.ok) {
     throw new Error(`Weixin send failed with ${response.status}: ${text}`)

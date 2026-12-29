@@ -11,6 +11,8 @@ export const RemoteAgentFailDeliveriesResponseSchema = z.strictObject({
   rescheduled: z.number().int().nonnegative(),
 })
 
+const REQUEST_TIMEOUT_MS = 30_000
+
 export async function requestJson<S extends z.ZodType>(
   serverUrl: string,
   machineKey: string,
@@ -35,7 +37,11 @@ export async function requestJson<S extends z.ZodType>(
     headers.set("traceparent", carrier.traceparent)
     if (carrier.tracestate) headers.set("tracestate", carrier.tracestate)
   }
-  const response = await fetchImpl(url, { ...init, headers })
+  const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const signal = init?.signal
+    ? AbortSignal.any([init.signal, timeoutSignal])
+    : timeoutSignal
+  const response = await fetchImpl(url, { ...init, headers, signal })
   if (!response.ok) {
     const bodyText = await response.text().catch(() => "")
     throw new Error(

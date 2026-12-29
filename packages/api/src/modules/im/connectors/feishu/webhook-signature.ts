@@ -1,12 +1,14 @@
 /**
- * Feishu webhook signature verification.
+ * Feishu webhook signature & verification-token check.
  *
- * Feishu signs webhook bodies with sha256(timestamp + nonce + encryptKey +
- * JSON.stringify(body)) over the request headers x-lark-request-timestamp,
- * x-lark-request-nonce, x-lark-signature.
+ * When `encryptKey` is configured, Feishu signs webhook bodies with
+ * sha256(timestamp + nonce + encryptKey + rawBody) over the request headers
+ * x-lark-request-timestamp, x-lark-request-nonce, x-lark-signature.
  *
- * If encryptKey is empty (some accounts disable signing), validation is
- * skipped (returns true).
+ * When `encryptKey` is unset, falls back to constant-time comparison of
+ * `verificationToken` against the payload's `token` (v1) or `header.token`
+ * (v2). If neither `encryptKey` nor `verificationToken` is configured, fails
+ * closed (returns false).
  */
 
 import crypto from "node:crypto"
@@ -22,28 +24,59 @@ function timingSafeEqualString(left: string, right: string): boolean {
   return crypto.timingSafeEqual(a, b)
 }
 
+function extractPayloadToken(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return undefined
+  }
+  const obj = payload as Record<string, unknown>
+  const top = nonEmpty(obj.token)
+  if (top) return top
+  if (
+    obj.header &&
+    typeof obj.header === "object" &&
+    !Array.isArray(obj.header)
+  ) {
+    return nonEmpty((obj.header as Record<string, unknown>).token)
+  }
+  return undefined
+}
+
 export interface FeishuSignatureInput {
   headers: Record<string, unknown>
   payload: unknown
+  rawBody?: string
   encryptKey?: string
+  verificationToken?: string
 }
 
 export function verifyFeishuWebhookSignature(
   input: FeishuSignatureInput
 ): boolean {
   const encryptKey = input.encryptKey?.trim()
-  if (!encryptKey) {
-    // Signing not configured — skip
-    return true
-  }
-  const timestamp = nonEmpty(input.headers["x-lark-request-timestamp"])
-  const nonce = nonEmpty(input.headers["x-lark-request-nonce"])
-  const signature = nonEmpty(input.headers["x-lark-signature"])
-  if (!timestamp || !nonce || !signature) return false
+  if (encryptKey) {
+    const timestamp = nonEmpty(input.headers["x-lark-request-timestamp"])
+    const nonce = nonEmpty(input.headers["x-lark-request-nonce"])
+    const signature = nonEmpty(input.headers["x-lark-signature"])
+    if (!timestamp || !nonce || !signature) return false
 
-  const expected = crypto
-    .createHash("sha256")
-    .update(timestamp + nonce + encryptKey + JSON.stringify(input.payload))
-    .digest("hex")
-  return timingSafeEqualString(expected, signature)
+    const bodyStr =
+      typeof input.rawBody === "string"
+        ? input.rawBody
+        : JSON.stringify(input.payload)
+    const expected = crypto
+      .createHash("sha256")
+      .update(timestamp + nonce + encryptKey + bodyStr)
+      .digest("hex")
+    return timingSafeEqualString(expected, signature)
+  }
+
+  const verificationToken = input.verificationToken?.trim()
+  if (verificationToken) {
+    const payloadToken = extractPayloadToken(input.payload)
+    if (!payloadToken) return false
+    return timingSafeEqualString(payloadToken, verificationToken)
+  }
+
+  // Neither encryptKey nor verificationToken configured — fail closed.
+  return false
 }

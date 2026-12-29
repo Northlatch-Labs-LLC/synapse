@@ -280,7 +280,10 @@ async function main() {
   // infrastructure/http/client-ip.ts.
   await app.register(rateLimit, {
     global: false,
-    keyGenerator: (req) => resolveRateLimitKey(req.headers, req.ip),
+    keyGenerator: (req) =>
+      config.http.trustProxy
+        ? resolveRateLimitKey(req.headers, req.ip)
+        : req.ip,
   })
 
   // Ensure storage directory exists

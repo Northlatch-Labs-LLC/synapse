@@ -228,6 +228,47 @@ async function requireWorkspaceMemberOwnedGroup(
   return group
 }
 
+async function authorizeWorkspaceGrantTarget(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  callerWorkspaceId: string,
+  body: {
+    grantScope: string
+    workspaceId?: string
+  }
+): Promise<{ allowed: boolean; isPlatformModelAdmin: boolean }> {
+  const userId = (request as any).user?.userId as string | undefined
+  const isPlatformModelAdmin = userId
+    ? await hasPlatformAccess(userId, ["super_admin", "model_admin"])
+    : false
+
+  if (body.grantScope === "platform") {
+    if (!isPlatformModelAdmin) {
+      reply.status(403).send({
+        error:
+          "Only platform admins can issue platform-scoped model group grants",
+      })
+      return { allowed: false, isPlatformModelAdmin }
+    }
+    return { allowed: true, isPlatformModelAdmin }
+  }
+
+  if (
+    (body.grantScope === "workspace" ||
+      body.grantScope === "actor" ||
+      (body.grantScope === "workspace_member" && body.workspaceId)) &&
+    body.workspaceId !== callerWorkspaceId &&
+    !isPlatformModelAdmin
+  ) {
+    reply.status(403).send({
+      error: "Cannot issue model group grant for another workspace",
+    })
+    return { allowed: false, isPlatformModelAdmin }
+  }
+
+  return { allowed: true, isPlatformModelAdmin }
+}
+
 export function registerModelGroupRoutes(app: FastifyInstance) {
   const wsPrefix = "/api/v1/workspaces/:workspaceId/model-groups"
   const platformPrefix = "/api/v1/platform/model-groups"
@@ -510,8 +551,23 @@ export function registerModelGroupRoutes(app: FastifyInstance) {
         if (!groupAllowed) return
 
         const body = issueGrantSchema.parse(request.body)
+        const callerWorkspaceId = (request.params as { workspaceId: string })
+          .workspaceId
+        const { allowed: targetAllowed, isPlatformModelAdmin } =
+          await authorizeWorkspaceGrantTarget(
+            request,
+            reply,
+            callerWorkspaceId,
+            body
+          )
+        if (!targetAllowed) return
         const grant = await issueModelGroupGrant(group.id, {
           ...body,
+          ...(body.grantScope === "workspace_member" &&
+          !body.workspaceId &&
+          !isPlatformModelAdmin
+            ? { workspaceId: callerWorkspaceId }
+            : {}),
           createdByWorkspaceMemberId: workspaceMemberId,
         })
         return created(reply, presentGrantRow(grant))
@@ -1493,8 +1549,23 @@ export function registerModelGroupRoutes(app: FastifyInstance) {
         if (!group) return
 
         const body = issueGrantSchema.parse(request.body)
+        const callerWorkspaceId = (request.params as { workspaceId: string })
+          .workspaceId
+        const { allowed: targetAllowed, isPlatformModelAdmin } =
+          await authorizeWorkspaceGrantTarget(
+            request,
+            reply,
+            callerWorkspaceId,
+            body
+          )
+        if (!targetAllowed) return
         const grant = await issueModelGroupGrant(group.id, {
           ...body,
+          ...(body.grantScope === "workspace_member" &&
+          !body.workspaceId &&
+          !isPlatformModelAdmin
+            ? { workspaceId: callerWorkspaceId }
+            : {}),
           createdByWorkspaceMemberId: (request as any).workspaceMember
             ?.id as string,
         })

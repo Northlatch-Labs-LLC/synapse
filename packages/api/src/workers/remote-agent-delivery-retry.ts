@@ -2,7 +2,10 @@ import { tracedTickWorker } from "./job-tracing.js"
 import { QUEUE_NAMES } from "@synapse/shared"
 import { redis } from "../infrastructure/redis/index.js"
 import { runDueRemoteAgentDeliveryRetries } from "../modules/remote-agents/service.js"
-import { remoteAgentDeliveryRetryQueue } from "./queues.js"
+import {
+  AUTOMATION_AND_RETRY_RETENTION_DEFAULTS,
+  remoteAgentDeliveryRetryQueue,
+} from "./queues.js"
 import { registerWorker } from "./registry.js"
 import { createLogger } from "../infrastructure/logger/index.js"
 
@@ -17,6 +20,7 @@ export async function ensureRemoteAgentDeliveryRetryJob() {
     {
       repeat: { every: REMOTE_AGENT_DELIVERY_RETRY_TICK_MS },
       jobId: "remote-agent-delivery-retry-tick",
+      ...AUTOMATION_AND_RETRY_RETENTION_DEFAULTS,
     }
   )
 }

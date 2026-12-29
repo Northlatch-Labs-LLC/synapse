@@ -1,3 +1,4 @@
+import { LRUCache } from "lru-cache"
 import {
   BILLING_PLAN_LIMITS,
   billingEnvFrom,
@@ -33,6 +34,11 @@ import type {
 } from "@synapse/shared/schemas"
 
 const log = createLogger("billing")
+
+const processedStripeEvents = new LRUCache<string, true>({
+  max: 5000,
+  ttl: 1000 * 60 * 60 * 24,
+})
 
 /**
  * Billing orchestration: plan catalog, checkout/portal URL minting, and the
@@ -202,101 +208,121 @@ export async function handleWebhook(input: {
     throw new Error("Invalid webhook signature")
   }
 
-  const type = input.event.type
-  const object = input.event.data?.object ?? {}
-  log.info({ type, eventId: input.event.id }, "webhook processed")
-
-  const metadata = (object.metadata as Record<string, string> | undefined) ?? {}
-
-  if (type === "checkout.session.completed") {
-    const workspaceId =
-      metadata.workspaceId ?? (object.client_reference_id as string | undefined)
-    const subscriptionId = object.subscription as string | undefined
-    const customerId = object.customer as string | undefined
-    if (!workspaceId || !subscriptionId) {
-      log.warn(
-        { eventId: input.event.id },
-        "checkout completed without workspace reference"
-      )
-      return { received: true }
-    }
-    // Plan/period details arrive on the follow-up customer.subscription.updated
-    // event; here we pin ids so that handler matches this subscription.
-    const existing = await selectSubscription(workspaceId)
-    await upsertSubscription({
-      workspaceId,
-      plan: existing?.plan ?? "free",
-      status: existing?.status ?? "active",
-      stripeCustomerId: customerId ?? existing?.stripeCustomerId ?? null,
-      stripeSubscriptionId: subscriptionId,
-      stripePriceId: existing?.stripePriceId ?? null,
-      seatQuantity: existing?.seatQuantity ?? 1,
-      currentPeriodStart: null,
-      currentPeriodEnd: null,
-      cancelAtPeriodEnd: false,
-    })
+  const eventId = input.event.id
+  if (eventId && processedStripeEvents.has(eventId)) {
+    log.info({ eventId }, "duplicate stripe webhook event ignored")
     return { received: true }
   }
 
-  if (
-    type === "customer.subscription.updated" ||
-    type === "customer.subscription.deleted"
-  ) {
-    const subscriptionId = object.id as string | undefined
-    const workspaceId = metadata.workspaceId
-    if (!workspaceId || !subscriptionId) {
-      log.warn(
-        { eventId: input.event.id },
-        "subscription event without workspace metadata"
-      )
+  const type = input.event.type
+  const object = input.event.data?.object ?? {}
+  log.info({ type, eventId }, "webhook processed")
+
+  if (eventId) {
+    processedStripeEvents.set(eventId, true)
+  }
+
+  const metadata = (object.metadata as Record<string, string> | undefined) ?? {}
+
+  try {
+    if (type === "checkout.session.completed") {
+      const workspaceId =
+        metadata.workspaceId ??
+        (object.client_reference_id as string | undefined)
+      const subscriptionId = object.subscription as string | undefined
+      const customerId = object.customer as string | undefined
+      if (!workspaceId || !subscriptionId) {
+        log.warn({ eventId }, "checkout completed without workspace reference")
+        return { received: true }
+      }
+      // Plan/period details arrive on the follow-up customer.subscription.updated
+      // event; if that event arrived first for the same subscriptionId, preserve
+      // its period dates and cancelAtPeriodEnd instead of clobbering them.
+      const existing = await selectSubscription(workspaceId)
+      const sameSubscription = existing?.stripeSubscriptionId === subscriptionId
+      await upsertSubscription({
+        workspaceId,
+        plan: existing?.plan ?? "free",
+        status: existing?.status ?? "active",
+        stripeCustomerId: customerId ?? existing?.stripeCustomerId ?? null,
+        stripeSubscriptionId: subscriptionId,
+        stripePriceId: existing?.stripePriceId ?? null,
+        seatQuantity: existing?.seatQuantity ?? 1,
+        currentPeriodStart: sameSubscription
+          ? (existing?.currentPeriodStart ?? null)
+          : null,
+        currentPeriodEnd: sameSubscription
+          ? (existing?.currentPeriodEnd ?? null)
+          : null,
+        cancelAtPeriodEnd: sameSubscription
+          ? (existing?.cancelAtPeriodEnd ?? false)
+          : false,
+      })
       return { received: true }
     }
-    const existing = await selectSubscription(workspaceId)
+
     if (
-      existing?.stripeSubscriptionId &&
-      existing.stripeSubscriptionId !== subscriptionId
+      type === "customer.subscription.updated" ||
+      type === "customer.subscription.deleted"
     ) {
-      return { received: true } // stale subscription — ignore
+      const subscriptionId = object.id as string | undefined
+      const workspaceId = metadata.workspaceId
+      if (!workspaceId || !subscriptionId) {
+        log.warn({ eventId }, "subscription event without workspace metadata")
+        return { received: true }
+      }
+      const existing = await selectSubscription(workspaceId)
+      if (
+        existing?.stripeSubscriptionId &&
+        existing.stripeSubscriptionId !== subscriptionId
+      ) {
+        return { received: true } // stale subscription — ignore
+      }
+      const deleted = type === "customer.subscription.deleted"
+      const items =
+        (object.items as { data?: Array<Record<string, unknown>> } | undefined)
+          ?.data ?? []
+      const item = (items[0] ?? {}) as {
+        price?: { id?: string }
+        quantity?: number
+        current_period_start?: number
+        current_period_end?: number
+      }
+      const status = (
+        deleted ? "canceled" : String(object.status ?? "active")
+      ) as BillingSubscriptionStatus
+      const plan: BillingPlanId = deleted
+        ? "free"
+        : (planForPriceId(cfg, item.price?.id) ?? existing?.plan ?? "free")
+      await upsertSubscription({
+        workspaceId,
+        plan:
+          status === "active" || status === "trialing" || plan === "free"
+            ? plan
+            : "free",
+        status,
+        stripeCustomerId:
+          (object.customer as string | undefined) ??
+          existing?.stripeCustomerId ??
+          null,
+        stripeSubscriptionId: deleted ? null : subscriptionId,
+        stripePriceId: deleted ? null : (item.price?.id ?? null),
+        seatQuantity: Number(item.quantity ?? 1) || 1,
+        currentPeriodStart: item.current_period_start
+          ? new Date(item.current_period_start * 1000)
+          : null,
+        currentPeriodEnd: item.current_period_end
+          ? new Date(item.current_period_end * 1000)
+          : null,
+        cancelAtPeriodEnd: Boolean(object.cancel_at_period_end),
+      })
+      log.info({ workspaceId, plan, status }, "subscription synced")
     }
-    const deleted = type === "customer.subscription.deleted"
-    const items =
-      (object.items as { data?: Array<Record<string, unknown>> } | undefined)
-        ?.data ?? []
-    const item = (items[0] ?? {}) as {
-      price?: { id?: string }
-      quantity?: number
-      current_period_start?: number
-      current_period_end?: number
+  } catch (err) {
+    if (eventId) {
+      processedStripeEvents.delete(eventId)
     }
-    const status = (
-      deleted ? "canceled" : String(object.status ?? "active")
-    ) as BillingSubscriptionStatus
-    const plan: BillingPlanId = deleted
-      ? "free"
-      : (planForPriceId(cfg, item.price?.id) ?? existing?.plan ?? "free")
-    await upsertSubscription({
-      workspaceId,
-      plan:
-        status === "active" || status === "trialing" || plan === "free"
-          ? plan
-          : "free",
-      status,
-      stripeCustomerId:
-        (object.customer as string | undefined) ??
-        existing?.stripeCustomerId ??
-        null,
-      stripeSubscriptionId: deleted ? null : subscriptionId,
-      stripePriceId: deleted ? null : (item.price?.id ?? null),
-      seatQuantity: Number(item.quantity ?? 1) || 1,
-      currentPeriodStart: item.current_period_start
-        ? new Date(item.current_period_start * 1000)
-        : null,
-      currentPeriodEnd: item.current_period_end
-        ? new Date(item.current_period_end * 1000)
-        : null,
-      cancelAtPeriodEnd: Boolean(object.cancel_at_period_end),
-    })
-    log.info({ workspaceId, plan, status }, "subscription synced")
+    throw err
   }
 
   return { received: true }
@@ -309,10 +335,15 @@ export async function enforcePlanLimit(
   limit: "members" | "actors"
 ): Promise<void> {
   const sub = await getSubscription(workspaceId)
+  const { max: maxMembers } = deriveMemberCap({
+    plan: sub.plan,
+    status: sub.status,
+    seatQuantity: sub.seatQuantity,
+  })
   const violation = await checkPlanLimit(workspaceId, limit, {
     plan: sub.plan,
     maxActors: BILLING_PLAN_LIMITS[sub.plan].maxActors,
-    maxMembers: BILLING_PLAN_LIMITS[sub.plan].maxMembers,
+    maxMembers,
   })
   if (violation.exceeded) {
     throw new PlanLimitReachedError(

@@ -253,6 +253,21 @@ export async function selectToolCallTaskById(
   return row ? normalizeToolCallTaskRow(row) : null
 }
 
+/** Fetch and lock a single tool-call task by id for transactional updates. */
+export async function selectToolCallTaskByIdForUpdate(
+  run: Executor,
+  taskId: string
+): Promise<ToolCallTaskRow | null> {
+  const row = await run
+    .selectFrom("toolCallTasks")
+    .selectAll()
+    .where("id", "=", taskId)
+    .forUpdate()
+    .limit(1)
+    .executeTakeFirst()
+  return row ? normalizeToolCallTaskRow(row) : null
+}
+
 /** Fetch a single tool-call task scoped to a session. */
 export async function selectToolCallTaskForSession(
   run: Executor,

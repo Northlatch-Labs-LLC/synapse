@@ -6,6 +6,7 @@ import {
   getAutomationSchedulerIntervalMs,
 } from "../modules/automation/service.js"
 import {
+  AUTOMATION_AND_RETRY_RETENTION_DEFAULTS,
   automationSchedulerQueue,
   enqueueAutomationExecutionJobs,
 } from "./queues.js"
@@ -21,6 +22,7 @@ export async function ensureAutomationSchedulerJob() {
     {
       repeat: { every: getAutomationSchedulerIntervalMs() },
       jobId: "automation-scheduler-tick",
+      ...AUTOMATION_AND_RETRY_RETENTION_DEFAULTS,
     }
   )
 }

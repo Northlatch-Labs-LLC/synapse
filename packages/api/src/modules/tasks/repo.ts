@@ -925,21 +925,40 @@ export async function updateTaskRequestRow(
   }
 }
 
+const OPEN_TASK_LIFECYCLE_STATUSES = [
+  "submitted",
+  "working",
+  "input_required",
+  "auth_required",
+] as const
+
 export async function updateResolvedTaskRequestRow(
   client: Executor,
   taskId: string,
   values: Record<string, unknown>
 ) {
-  await updateTaskRequestRow(client, taskId, {
-    ...values,
-    revision: sql`revision + 1`,
-    resolvedAt: sql`NOW()`,
-    // The single terminal-flip writer stamps the resolver's trace so the
-    // reconnect-replayed agent:task:resolved frame (task-resolution-notifier)
-    // stays correlated after a daemon restart. Traceparent-only per §3c; NULL
-    // when tracing is off / no active span.
-    resolutionTraceparent: activeTraceparent() ?? null,
-  })
+  const result = await runBuilder(
+    client,
+    db
+      .updateTable("toolCallTasks")
+      .set({
+        ...values,
+        revision: sql`revision + 1`,
+        resolvedAt: sql`NOW()`,
+        // The single terminal-flip writer stamps the resolver's trace so the
+        // reconnect-replayed agent:task:resolved frame (task-resolution-notifier)
+        // stays correlated after a daemon restart. Traceparent-only per §3c; NULL
+        // when tracing is off / no active span.
+        resolutionTraceparent: activeTraceparent() ?? null,
+      })
+      .where("id", "=", taskId)
+      .where("lifecycleStatus", "in", [...OPEN_TASK_LIFECYCLE_STATUSES])
+  )
+  if (result.rowCount !== 1) {
+    throw new Error(
+      `Expected to resolve open task ${taskId}, but affected ${result.rowCount ?? 0} rows`
+    )
+  }
 }
 
 export async function updateTaskResolutionPayload(

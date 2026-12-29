@@ -308,7 +308,14 @@ export async function addSessionMessage(params: {
   if (scope === "shared" && surface === "visible") {
     const { notifyRemoteAgentDeliveriesForConversation } =
       await import("../remote-agents/service.js")
-    await notifyRemoteAgentDeliveriesForConversation(session.conversationId)
+    await notifyRemoteAgentDeliveriesForConversation(
+      session.conversationId
+    ).catch((error) => {
+      log.error(
+        { err: error },
+        `Failed to notify remote agent deliveries for conversation ${session.conversationId}`
+      )
+    })
   }
 
   if (

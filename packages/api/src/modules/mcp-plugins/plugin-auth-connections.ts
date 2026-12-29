@@ -26,6 +26,10 @@ import {
 } from "../../infrastructure/crypto/index.js"
 import { parseInstantString } from "../../infrastructure/datetime.js"
 import {
+  assertPublicHost,
+  ssrfSafeDispatcher,
+} from "../../infrastructure/storage/ssrf.js"
+import {
   defaultPluginConnectionRunner,
   findPluginAuthConnectionRow,
   findPluginAuthSessionRow,
@@ -118,6 +122,39 @@ export class PluginAuthError extends Error {
   ) {
     super(message)
   }
+}
+
+async function ssrfSafeFetch(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 15_000
+): Promise<Response> {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new PluginAuthError(400, "Invalid provider URL")
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new PluginAuthError(
+      400,
+      `Unsupported URL protocol: ${parsed.protocol}`
+    )
+  }
+  try {
+    await assertPublicHost(parsed.hostname)
+  } catch (err) {
+    throw new PluginAuthError(
+      400,
+      err instanceof Error ? err.message : "Blocked non-public URL"
+    )
+  }
+  const dispatcher = ssrfSafeDispatcher(false)
+  return fetch(url, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    dispatcher,
+  } as RequestInit & { dispatcher: typeof dispatcher })
 }
 
 // Business JSON decode → shared parseJsonObject (object-only, array-reject). r6 P1-8.
@@ -865,7 +902,7 @@ async function exchangeAuthorizationCode(
       ? JSON.stringify(params)
       : new URLSearchParams(params).toString()
 
-  const response = await fetch(payload.tokenUrl, {
+  const response = await ssrfSafeFetch(payload.tokenUrl, {
     method: "POST",
     headers: {
       "Content-Type": payload.tokenRequestContentType,
@@ -945,7 +982,7 @@ async function refreshOAuthConnection(
       ? JSON.stringify(params)
       : new URLSearchParams(params).toString()
 
-  const response = await fetch(tokenUrl, {
+  const response = await ssrfSafeFetch(tokenUrl, {
     method: "POST",
     headers: {
       "Content-Type": contentType,
@@ -1496,7 +1533,7 @@ export async function handlePluginAuthCallback(input: {
 
       let profile: Record<string, unknown> = {}
       if (oauth.userInfoUrl) {
-        const response = await fetch(oauth.userInfoUrl, {
+        const response = await ssrfSafeFetch(oauth.userInfoUrl, {
           headers: {
             Authorization: `Bearer ${accessToken}`,
             Accept: "application/json",

@@ -353,10 +353,18 @@ class XhsProxyAdapter(GenericProxyAdapter):
     def _maybe_download(
         self, ref: str, media_dir: Path, staged: list[Path]
     ) -> str:
-        if not _URL_RE.match(ref):
-            # Not a URL — leave as-is (local path / CAS id resolved upstream).
-            return ref
-        return str(self._download(ref, media_dir, staged))
+        if _URL_RE.match(ref):
+            return str(self._download(ref, media_dir, staged))
+        if "://" in ref:
+            raise EgressError(f"unsupported media ref scheme: {ref}")
+        media_root = os.path.realpath(media_dir)
+        candidate = ref if os.path.isabs(ref) else os.path.join(media_root, ref)
+        resolved = os.path.realpath(candidate)
+        if resolved == media_root or not resolved.startswith(media_root + os.sep):
+            raise EgressError(
+                "local media ref must be inside media-tmp/"
+            )
+        return resolved
 
     def _download(self, url: str, media_dir: Path, staged: list[Path]) -> Path:
         """SSRF-guarded presigned GET into a realpath-fenced temp file.
@@ -400,19 +408,40 @@ class XhsProxyAdapter(GenericProxyAdapter):
                     continue
                 raise
             with resp:
+                content_length = resp.headers.get("Content-Length")
+                if content_length is not None:
+                    try:
+                        if int(content_length) > _MAX_DOWNLOAD_BYTES:
+                            raise EgressError(
+                                f"media download exceeds {_MAX_DOWNLOAD_BYTES} byte limit"
+                            )
+                    except ValueError:
+                        pass
                 fd = os.open(
                     str(dest),
                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
                     0o600,
                 )
+                total = 0
                 try:
                     while True:
                         chunk = resp.read(_CHUNK)
                         if not chunk:
                             break
+                        total += len(chunk)
+                        if total > _MAX_DOWNLOAD_BYTES:
+                            raise EgressError(
+                                f"media download exceeds {_MAX_DOWNLOAD_BYTES} byte limit"
+                            )
                         os.write(fd, chunk)
-                finally:
+                except Exception:
                     os.close(fd)
+                    try:
+                        dest.unlink()
+                    except OSError:
+                        pass
+                    raise
+                os.close(fd)
             staged.append(dest)
             # Final realpath fence after the file exists (defeat symlink swap).
             real = dest.resolve()
@@ -428,6 +457,9 @@ class XhsProxyAdapter(GenericProxyAdapter):
 
 _MAX_REDIRECTS = 5
 _DOWNLOAD_TIMEOUT = 30.0
+_MAX_DOWNLOAD_BYTES = int(
+    os.environ.get("XHS_MAX_MEDIA_BYTES", str(100 * 1024 * 1024))
+)
 _CHUNK = 64 * 1024
 
 

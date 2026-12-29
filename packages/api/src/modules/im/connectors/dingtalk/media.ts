@@ -34,6 +34,8 @@ const MEDIA_UPLOAD_URL = "https://oapi.dingtalk.com/media/upload"
 // buffering an absurd blob into memory.
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+const DINGTALK_MEDIA_TIMEOUT_MS = 30_000
+const DINGTALK_MEDIA_TRANSFER_TIMEOUT_MS = 60_000
 
 export type DingtalkMediaUploadType = "image" | "voice" | "video" | "file"
 
@@ -76,6 +78,7 @@ export async function downloadDingtalkMessageFile(
       robotCode: input.robotCode,
       downloadCode: input.downloadCode,
     }),
+    signal: AbortSignal.timeout(DINGTALK_MEDIA_TIMEOUT_MS),
   })
   if (!step1.ok) {
     const body = await step1.text().catch(() => "")
@@ -93,25 +96,50 @@ export async function downloadDingtalkMessageFile(
   }
 
   // Step 2: GET the pre-signed URL (no auth header) for the raw bytes.
-  const step2 = await fetchImpl(downloadUrl, { method: "GET" })
+  const step2 = await fetchImpl(downloadUrl, {
+    method: "GET",
+    signal: AbortSignal.timeout(DINGTALK_MEDIA_TRANSFER_TIMEOUT_MS),
+  })
   if (!step2.ok) {
     throw new Error(
       `dingtalk media download GET HTTP ${step2.status} for downloadCode=${input.downloadCode}`
     )
   }
-  const arrayBuf = await step2.arrayBuffer()
-  if (arrayBuf.byteLength === 0) {
-    throw new Error(
-      `dingtalk media download for downloadCode=${input.downloadCode} is empty`
-    )
-  }
-  if (arrayBuf.byteLength > maxBytes) {
+  const declared = Number(step2.headers.get("content-length") || "0")
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await step2.body?.cancel().catch(() => undefined)
     throw new Error(
       `dingtalk media download exceeds ${maxBytes} byte limit (downloadCode=${input.downloadCode})`
     )
   }
+  if (!step2.body) {
+    throw new Error(
+      `dingtalk media download for downloadCode=${input.downloadCode} is empty`
+    )
+  }
+  const reader = step2.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!value) continue
+    total += value.length
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      throw new Error(
+        `dingtalk media download exceeds ${maxBytes} byte limit (downloadCode=${input.downloadCode})`
+      )
+    }
+    chunks.push(value)
+  }
+  if (total === 0) {
+    throw new Error(
+      `dingtalk media download for downloadCode=${input.downloadCode} is empty`
+    )
+  }
   const mime = headerContentType(step2.headers)
-  return { buffer: Buffer.from(arrayBuf), mime }
+  return { buffer: Buffer.concat(chunks), mime }
 }
 
 function headerContentType(headers: Headers): string | undefined {
@@ -160,7 +188,11 @@ export async function uploadDingtalkMedia(
     type: input.mime || "application/octet-stream",
   })
   form.append("media", blob, input.filename)
-  const resp = await fetchImpl(url, { method: "POST", body: form })
+  const resp = await fetchImpl(url, {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(DINGTALK_MEDIA_TRANSFER_TIMEOUT_MS),
+  })
   if (!resp.ok) {
     const body = await resp.text().catch(() => "")
     throw new Error(

@@ -37,7 +37,12 @@ import {
   parseWeixinQrStatusResponseText,
   type WeixinQrStatusResponse,
 } from "./qr-login-codec.js"
-import { buildWeixinGetHeaders, postWeixinJson } from "./client.js"
+import { ssrfSafeDispatcher } from "../../../../infrastructure/storage/ssrf.js"
+import {
+  assertPublicWeixinUrl,
+  buildWeixinGetHeaders,
+  postWeixinJson,
+} from "./client.js"
 import { WEIXIN_ENDPOINTS } from "./protocol.js"
 
 const DEFAULT_WEIXIN_BASE_URL = "https://ilinkai.weixin.qq.com"
@@ -66,11 +71,14 @@ async function fetchWeixinText(params: {
   timeoutMs: number
   headers?: Record<string, string>
 }): Promise<string | null> {
+  await assertPublicWeixinUrl(params.url, "Weixin QR URL")
+  const dispatcher = ssrfSafeDispatcher()
   try {
     const response = await fetch(params.url, {
       headers: params.headers,
       signal: AbortSignal.timeout(params.timeoutMs),
-    })
+      dispatcher,
+    } as RequestInit & { dispatcher: typeof dispatcher })
     const text = await response.text()
     if (!response.ok) {
       throw new Error(
@@ -326,6 +334,7 @@ export async function startWeixinQrLoginSession(params: {
   inboundActorId?: string | null
 }): Promise<WeixinQrLoginSessionSummary> {
   const baseUrl = normalizeBaseUrl(params.baseUrl)
+  await assertPublicWeixinUrl(baseUrl, "Weixin baseUrl")
   const botType = nonEmptyString(params.botType) || DEFAULT_BOT_TYPE
   const qr = await fetchWeixinQrCode({ baseUrl, botType })
   const qrcode = nonEmptyString(qr.qrcode)
@@ -396,9 +405,13 @@ export async function getWeixinQrLoginSession(params: {
     // IDC redirect: switch the polling host and keep waiting — not client-visible.
     if (raw === "scaned_but_redirect") {
       const redirectHost = nonEmptyString(statusResponse.redirect_host)
+      const nextRedirectUrl = redirectHost
+        ? `https://${redirectHost}`
+        : existing.baseUrl
+      await assertPublicWeixinUrl(nextRedirectUrl, "Weixin redirect_host")
       const redirected: ActiveWeixinQrLogin = {
         ...existing,
-        baseUrl: redirectHost ? `https://${redirectHost}` : existing.baseUrl,
+        baseUrl: nextRedirectUrl,
         status: WEIXIN_QR_LOGIN_STATUS.SCANNED,
         message: "QR code scanned. Confirm the login in WeChat.",
         updatedAt: Date.now(),
@@ -437,6 +450,7 @@ export async function getWeixinQrLoginSession(params: {
     const nextBaseUrl = normalizeBaseUrl(
       nonEmptyString(statusResponse.baseurl) || existing.baseUrl
     )
+    await assertPublicWeixinUrl(nextBaseUrl, "Weixin baseUrl")
     // A pending code the server has moved past was accepted — drop it.
     const clearVerifyCode = Boolean(
       existing.pendingVerifyCode && raw !== "need_verifycode"

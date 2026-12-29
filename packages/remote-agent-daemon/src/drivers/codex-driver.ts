@@ -1,8 +1,8 @@
-import { execSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import process from "node:process"
-import { createInterface } from "node:readline"
+import { createInterface, type Interface } from "node:readline"
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk"
 // codex app-server protocol v2 typed schema. Regenerate after bumping the local
 // `codex` binary with:
@@ -59,7 +59,7 @@ function resolveWindowsCodexEntry() {
   const explicit = process.env.SYNAPSE_CODEX_PATH?.trim()
   if (explicit) return explicit
   try {
-    const globalRoot = execSync("npm root -g", {
+    const globalRoot = execFileSync("npm", ["root", "-g"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim()
@@ -97,11 +97,11 @@ function detectCodexBinary(): { path?: string; version?: string } {
     const probeArgs = ["--version"]
     const probe =
       process.platform === "win32" && path.endsWith(".js")
-        ? execSync(`"${process.execPath}" "${path}" --version`, {
+        ? execFileSync(process.execPath, [path, ...probeArgs], {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
           })
-        : execSync(`${path} ${probeArgs.join(" ")}`, {
+        : execFileSync(path, probeArgs, {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
           })
@@ -200,6 +200,7 @@ export const __mcpServerConfigToCodexFlagsForTest = mcpServerConfigToCodexFlags
 class CodexAgentSession implements AgentSession {
   readonly runtimeKind = RUNTIME_KIND.CODEX
   private child: ChildProcess | null = null
+  private rl: Interface | null = null
   private threadId: string | undefined
   private currentModel: string | undefined
   private requestSeq = 0
@@ -241,13 +242,17 @@ class CodexAgentSession implements AgentSession {
 
   attach(child: ChildProcess) {
     this.child = child
+    child.stderr?.resume()
+    child.stdin?.on("error", () => {
+      // Ignore EPIPE / broken pipe when child exits mid-write.
+    })
     if (child.stdout) {
       // readline buffers across chunk boundaries with an internal
       // StringDecoder, so a multi-byte UTF-8 sequence split across two data
       // events is decoded correctly (the old String(chunk) buffering corrupted
       // it). Same pattern the device-runtime sidecar already uses.
-      const rl = createInterface({ input: child.stdout })
-      rl.on("line", (line) => this.handleStdoutLine(line))
+      this.rl = createInterface({ input: child.stdout })
+      this.rl.on("line", (line) => this.handleStdoutLine(line))
     }
     child.once("exit", (code, signal) => {
       this.eventQueue.push({
@@ -585,6 +590,8 @@ class CodexAgentSession implements AgentSession {
   }
 
   async close(_reason: string) {
+    this.rl?.close()
+    this.rl = null
     this.eventQueue.close()
     for (const [id, waiter] of this.pendingPermissions) {
       waiter({ behavior: "deny", message: "session closed" })
@@ -620,11 +627,15 @@ export class CodexDriver implements AgentDriver {
   async createSession(spec: SessionSpec): Promise<AgentSession> {
     const gitDirectory = path.join(spec.workingDirectory, ".git")
     if (!existsSync(gitDirectory)) {
-      execSync("git init", {
+      execFileSync("git", ["init"], {
         cwd: spec.workingDirectory,
         stdio: ["ignore", "pipe", "pipe"],
       })
-      execSync('git add -A && git commit --allow-empty -m "init"', {
+      execFileSync("git", ["add", "-A"], {
+        cwd: spec.workingDirectory,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+      execFileSync("git", ["commit", "--allow-empty", "-m", "init"], {
         cwd: spec.workingDirectory,
         stdio: ["ignore", "pipe", "pipe"],
         env: {

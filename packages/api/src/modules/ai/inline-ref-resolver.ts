@@ -24,6 +24,7 @@ const GENERIC_USER_KEYS = new Set([
 ])
 
 export interface InlineReferenceResolveOptions {
+  workspaceId?: string
   mentionCandidates?: ConversationEntityRef[]
   defaultUser?: ConversationEntityRef
 }
@@ -434,10 +435,17 @@ export async function resolveInlineReferenceSegments(
 
     if (segment.type === "file_ref") {
       const file = await getFileRecord(segment.fileId)
-      if (file) {
+      if (
+        file &&
+        (!options.workspaceId || file.workspaceId === options.workspaceId)
+      ) {
         blocks.push(toCanonicalFileRefBlock(file))
       } else {
-        warnings.push(`Unknown FileRef "${segment.fileId}"`)
+        warnings.push(
+          file
+            ? `Cross-workspace FileRef "${segment.fileId}" rejected`
+            : `Unknown FileRef "${segment.fileId}"`
+        )
         blocks.push(textBlock(`[File not found: ${segment.fileId}]`))
       }
       continue

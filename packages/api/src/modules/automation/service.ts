@@ -212,7 +212,41 @@ export type AutomationEventSourceAccessContext = {
   actorId?: string | null
 }
 
-type AutomationValidationError = Error & {
+export class AutomationDomainError extends Error {
+  readonly statusCode: 400 | 401 | 403 | 404
+  readonly code: string
+  readonly issues?: { path: string; message: string }[]
+
+  constructor(
+    statusCode: 400 | 401 | 403 | 404,
+    message: string,
+    opts?: {
+      code?: string
+      issues?: { path: string; message: string }[]
+    }
+  ) {
+    super(message)
+    this.name = "AutomationDomainError"
+    this.statusCode = statusCode
+    this.code = opts?.code || defaultAutomationErrorCode(statusCode)
+    this.issues = opts?.issues
+  }
+}
+
+function defaultAutomationErrorCode(statusCode: 400 | 401 | 403 | 404): string {
+  switch (statusCode) {
+    case 400:
+      return "invalid_request"
+    case 401:
+      return "unauthorized"
+    case 403:
+      return "forbidden"
+    case 404:
+      return "not_found"
+  }
+}
+
+type AutomationValidationError = AutomationDomainError & {
   issues: { path: string; message: string }[]
   statusCode: 400
 }
@@ -220,12 +254,12 @@ type AutomationValidationError = Error & {
 function createAutomationValidationError(
   issues: { path: string; message: string }[]
 ): AutomationValidationError {
-  const error = new Error(
-    issues[0]?.message || "Invalid automation configuration"
+  const error = new AutomationDomainError(
+    400,
+    issues[0]?.message || "Invalid automation configuration",
+    { issues }
   ) as AutomationValidationError
   error.name = "AutomationValidationError"
-  error.issues = issues
-  error.statusCode = 400
   return error
 }
 
@@ -414,13 +448,19 @@ function eventSourceMatchKey(source: Pick<AutomationEventSource, "sourceKey">) {
 // sources are subscribable (deprecated/disabled/archived stop authorizing).
 export function ensureEventSourceIsSubscribable(source: AutomationEventSource) {
   if (source.status !== "active") {
-    throw new Error(`Event source ${source.id} is not active`)
+    throw new AutomationDomainError(
+      400,
+      `Event source ${source.id} is not active`
+    )
   }
 }
 
 function ensureEventSourceIsEmittable(source: AutomationEventSource) {
   if (source.status === "disabled" || source.status === "archived") {
-    throw new Error(`Event source ${source.id} is not available for emission`)
+    throw new AutomationDomainError(
+      400,
+      `Event source ${source.id} is not available for emission`
+    )
   }
 }
 
@@ -465,8 +505,8 @@ function normalizePolicyInput(
 const log = createLogger("automation")
 
 /** Tag an error so the controller maps it to HTTP 400 instead of a 500. */
-function badScheduleInput(message: string): Error & { statusCode: number } {
-  return Object.assign(new Error(message), { statusCode: 400 })
+function badScheduleInput(message: string): AutomationDomainError {
+  return new AutomationDomainError(400, message)
 }
 
 function computeNextFireAt(input: {
@@ -517,7 +557,10 @@ function computeNextFireAt(input: {
   if (input.scheduleKind === "interval") {
     const intervalSeconds = input.intervalSeconds || 0
     if (intervalSeconds <= 0) {
-      throw new Error("intervalSeconds must be greater than 0")
+      throw new AutomationDomainError(
+        400,
+        "intervalSeconds must be greater than 0"
+      )
     }
     const anchor = input.lastFiredAt
       ? parseInstantString(input.lastFiredAt)
@@ -533,7 +576,10 @@ function computeNextFireAt(input: {
   }
 
   if (!input.scheduleExpr) {
-    throw new Error("scheduleExpr is required for cron triggers")
+    throw new AutomationDomainError(
+      400,
+      "scheduleExpr is required for cron triggers"
+    )
   }
 
   const parsed = cronParser.parseExpression(input.scheduleExpr, {
@@ -600,14 +646,17 @@ async function normalizeTriggerInput(params: {
 
   const input = params.input
   if (!input.eventSourceId?.trim()) {
-    throw new Error("event trigger requires eventSourceId")
+    throw new AutomationDomainError(400, "event trigger requires eventSourceId")
   }
   const eventSource = await getAutomationEventSource(
     params.workspaceId,
     input.eventSourceId.trim()
   )
   if (!eventSource) {
-    throw new Error(`Event source ${input.eventSourceId} not found`)
+    throw new AutomationDomainError(
+      404,
+      `Event source ${input.eventSourceId} not found`
+    )
   }
   ensureEventSourceIsSubscribable(eventSource)
   await assertAutomationEventSourceAccessible({
@@ -653,7 +702,8 @@ async function normalizeDeliveryInput(input: AutomationDeliveryInput): Promise<
     targetPolicy === "specified_members" &&
     targetParticipantIds.length === 0
   ) {
-    throw new Error(
+    throw new AutomationDomainError(
+      400,
       "specified_members requires at least one target participant"
     )
   }
@@ -722,14 +772,20 @@ async function validateAutomationEventSourceProvider(
   if (providerKind === "webhook") {
     const normalizedRef = providerRef?.trim()
     if (!normalizedRef) {
-      throw new Error("webhook event sources require providerRef")
+      throw new AutomationDomainError(
+        400,
+        "webhook event sources require providerRef"
+      )
     }
     const endpointId = await selectActiveWebhookEndpointId(
       workspaceId,
       normalizedRef
     )
     if (!endpointId) {
-      throw new Error(`Webhook endpoint ${normalizedRef} not found or inactive`)
+      throw new AutomationDomainError(
+        404,
+        `Webhook endpoint ${normalizedRef} not found or inactive`
+      )
     }
     return {
       providerRef: normalizedRef,
@@ -740,7 +796,10 @@ async function validateAutomationEventSourceProvider(
   if (providerKind === "device") {
     const normalizedRef = providerRef?.trim()
     if (!normalizedRef) {
-      throw new Error("device event sources require providerRef")
+      throw new AutomationDomainError(
+        400,
+        "device event sources require providerRef"
+      )
     }
     return {
       providerRef: normalizedRef,
@@ -953,7 +1012,8 @@ async function assertAutomationEventSourceAccessible(params: {
 }) {
   const allowed = await canAccessAutomationEventSource(params)
   if (!allowed) {
-    throw new Error(
+    throw new AutomationDomainError(
+      403,
       `Event source ${params.eventSourceId} is not authorized for this conversation and creator context`
     )
   }
@@ -965,7 +1025,7 @@ export async function listAutomationEventSourceAccessState(
 ): Promise<AutomationEventSourceAccessStateSchemaType> {
   const source = await getAutomationEventSource(workspaceId, eventSourceId)
   if (!source) {
-    throw new Error("Automation event source not found")
+    throw new AutomationDomainError(404, "Automation event source not found")
   }
 
   // §4.1: automation event-source access is a `use`-permission grant set on the
@@ -1017,7 +1077,10 @@ async function loadConversationWithImFlag(
   const conversation = await getConversation(conversationId)
   if (!conversation) {
     if (opts?.required) {
-      throw new Error(`Conversation ${conversationId} not found`)
+      throw new AutomationDomainError(
+        404,
+        `Conversation ${conversationId} not found`
+      )
     }
     return null
   }
@@ -1078,7 +1141,10 @@ export async function revokeAutomationEventSourceAccess(input: {
   )
   const existing = accessRows.find((row) => row.id === input.grantId)
   if (!existing) {
-    throw new Error("Automation event source access grant not found")
+    throw new AutomationDomainError(
+      404,
+      "Automation event source access grant not found"
+    )
   }
 
   await revokeAutomationEventSourceAccessGrantById({
@@ -1141,7 +1207,10 @@ export async function listAutomationEventSources(
 async function loadAutomationWebhookEndpointSecret(endpointId: string) {
   const row = await selectAutomationWebhookEndpointRow(endpointId)
   if (!row?.secret_ciphertext) {
-    throw new Error(`Webhook endpoint ${endpointId} secret was not found`)
+    throw new AutomationDomainError(
+      404,
+      `Webhook endpoint ${endpointId} secret was not found`
+    )
   }
   return {
     endpoint: presentWebhookEndpoint(
@@ -1379,7 +1448,8 @@ async function resolveAutomationEventSourceRootSubjects(
   let createdBySubjectId = ownerSubjectId
   if (!createdBySubjectId) {
     if (!creator.actorId) {
-      throw new Error(
+      throw new AutomationDomainError(
+        400,
         "automation event source creator must be a workspace member or actor"
       )
     }
@@ -1397,7 +1467,8 @@ async function createIntegrationAutomationEventSource(
   input: CreateAutomationEventSourceInput
 ) {
   if (!input.integration) {
-    throw new Error(
+    throw new AutomationDomainError(
+      400,
       "integration event sources require integration configuration"
     )
   }
@@ -1410,7 +1481,10 @@ async function createIntegrationAutomationEventSource(
   )
   const normalizedSourceKey = input.sourceKey?.trim()
   if (!normalizedSourceKey) {
-    throw new Error("integration event sources require sourceKey")
+    throw new AutomationDomainError(
+      400,
+      "integration event sources require sourceKey"
+    )
   }
 
   const binding = await ensureAutomationIntegrationBinding({
@@ -1420,7 +1494,10 @@ async function createIntegrationAutomationEventSource(
     integration,
   })
   if (!binding) {
-    throw new Error("Failed to resolve automation integration binding")
+    throw new AutomationDomainError(
+      400,
+      "Failed to resolve automation integration binding"
+    )
   }
 
   const targetId = binding.target_id
@@ -1570,7 +1647,7 @@ export async function createAutomationEventSource(
   }
 
   if (!input.name?.trim() || !input.description?.trim()) {
-    throw new Error("name and description are required")
+    throw new AutomationDomainError(400, "name and description are required")
   }
 
   const providerBinding = await validateAutomationEventSourceProvider(
@@ -1677,14 +1754,15 @@ export async function updateAutomationEventSource(
 ) {
   const existing = await getAutomationEventSource(workspaceId, eventSourceId)
   if (!existing) {
-    throw new Error("Automation event source not found")
+    throw new AutomationDomainError(404, "Automation event source not found")
   }
 
   if (
     existing.providerKind === "integration" &&
     input.providerRef !== undefined
   ) {
-    throw new Error(
+    throw new AutomationDomainError(
+      400,
       "integration event sources do not support providerRef updates"
     )
   }
@@ -1783,7 +1861,7 @@ export async function archiveAutomationEventSource(
 ) {
   const existing = await getAutomationEventSource(workspaceId, eventSourceId)
   if (!existing) {
-    throw new Error("Automation event source not found")
+    throw new AutomationDomainError(404, "Automation event source not found")
   }
 
   await setAutomationEventSourceStatus({
@@ -2170,7 +2248,8 @@ async function resolveConversationCreatorParticipant(
     }
   }
 
-  throw new Error(
+  throw new AutomationDomainError(
+    400,
     "Creator must be an active participant in the target conversation"
   )
 }
@@ -2192,7 +2271,8 @@ async function validateAutomationDeliveryTargets(params: {
 
   for (const targetParticipantId of params.delivery.targetParticipantIds) {
     if (!participantsById.has(targetParticipantId)) {
-      throw new Error(
+      throw new AutomationDomainError(
+        400,
         `Target participant ${targetParticipantId} is not in conversation ${params.conversationId}`
       )
     }
@@ -2200,7 +2280,8 @@ async function validateAutomationDeliveryTargets(params: {
 
   if (params.creatorParticipant.participant_type === "actor") {
     if (params.delivery.target_policy !== "specified_members") {
-      throw new Error(
+      throw new AutomationDomainError(
+        400,
         "Actor-created automations must target the creator actor only"
       )
     }
@@ -2208,7 +2289,8 @@ async function validateAutomationDeliveryTargets(params: {
       params.delivery.targetParticipantIds.length !== 1 ||
       params.delivery.targetParticipantIds[0] !== params.creatorParticipant.id
     ) {
-      throw new Error(
+      throw new AutomationDomainError(
+        400,
         "Actor-created automations must target the creator actor only"
       )
     }
@@ -2229,7 +2311,10 @@ export async function createAutomationRule(
     required: true,
   })
   if (!conversation) {
-    throw new Error(`Conversation ${input.conversationId} not found`)
+    throw new AutomationDomainError(
+      404,
+      `Conversation ${input.conversationId} not found`
+    )
   }
   const creatorParticipant = await resolveConversationCreatorParticipant(
     creator,
@@ -2333,7 +2418,7 @@ export async function updateAutomationRule(
 ) {
   const existing = await getAutomationRule(workspaceId, ruleId)
   if (!existing) {
-    throw new Error("Automation rule not found")
+    throw new AutomationDomainError(404, "Automation rule not found")
   }
 
   const mergedInput = mergeAutomationRuleUpdatePayload(existing, input)
@@ -2352,14 +2437,20 @@ export async function updateAutomationRule(
 
   const creatorParticipant = await resolveCreatorParticipant(existing)
   if (!creatorParticipant?.id) {
-    throw new Error("Automation creator participant no longer exists")
+    throw new AutomationDomainError(
+      400,
+      "Automation creator participant no longer exists"
+    )
   }
   const conversation = await loadConversationWithImFlag(
     existing.conversationId,
     { required: true }
   )
   if (!conversation) {
-    throw new Error(`Conversation ${existing.conversationId} not found`)
+    throw new AutomationDomainError(
+      404,
+      `Conversation ${existing.conversationId} not found`
+    )
   }
   const normalizedPolicy = normalizePolicyInput(mergedInput.policy)
   const normalizedDelivery = await normalizeDeliveryInput(mergedInput.delivery)
@@ -2522,7 +2613,10 @@ export async function ingestAutomationEvent(input: AutomationEventEnvelope) {
     input.eventSourceId
   )
   if (!eventSource) {
-    throw new Error(`Event source ${input.eventSourceId} not found`)
+    throw new AutomationDomainError(
+      404,
+      `Event source ${input.eventSourceId} not found`
+    )
   }
   ensureEventSourceIsEmittable(eventSource)
 
@@ -2619,10 +2713,13 @@ export async function ingestAutomationWebhookEvent(params: {
     params.sourceKey
   )
   if (!sourceRow) {
-    throw new Error("Webhook event source not found")
+    throw new AutomationDomainError(404, "Webhook event source not found")
   }
   if (!sourceRow.endpoint_secret_ciphertext) {
-    throw new Error("Webhook endpoint secret is unavailable")
+    throw new AutomationDomainError(
+      401,
+      "Webhook endpoint secret is unavailable"
+    )
   }
   const endpointSecret = decrypt(sourceRow.endpoint_secret_ciphertext)
 
@@ -2636,7 +2733,7 @@ export async function ingestAutomationWebhookEvent(params: {
   const occurredAt = params.occurredAt
 
   if (!params.secret || !verifyPresentedSecret(params.secret, endpointSecret)) {
-    throw new Error("Invalid webhook secret")
+    throw new AutomationDomainError(401, "Invalid webhook secret")
   }
 
   await touchWebhookReceived(sourceRow.endpoint_id)
@@ -2662,16 +2759,25 @@ export async function ingestIntegrationAutomationWebhookEvent(params: {
   )
   const sourceRow = sourceRows[0]
   if (!sourceRow) {
-    throw new Error("Integration webhook binding not found")
+    throw new AutomationDomainError(
+      404,
+      "Integration webhook binding not found"
+    )
   }
   if (!sourceRow.endpoint_secret_ciphertext) {
-    throw new Error("Webhook endpoint secret is unavailable")
+    throw new AutomationDomainError(
+      401,
+      "Webhook endpoint secret is unavailable"
+    )
   }
 
   const endpointSecret = decrypt(sourceRow.endpoint_secret_ciphertext)
   const source = presentEventSource(sourceRow)
   if (!source.integration) {
-    throw new Error("Integration webhook ingress requires integration metadata")
+    throw new AutomationDomainError(
+      400,
+      "Integration webhook ingress requires integration metadata"
+    )
   }
 
   const normalized = normalizeIntegrationWebhookIngress({

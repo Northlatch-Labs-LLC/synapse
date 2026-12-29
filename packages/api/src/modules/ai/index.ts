@@ -265,6 +265,7 @@ async function buildMergedResponseContentBlocks(
 }
 
 function buildInlineReferenceOptions(params: {
+  workspaceId?: string
   conversationParticipants?: ConversationParticipantEntry[]
   workspaceMemberId?: string
   userName?: string
@@ -277,11 +278,12 @@ function buildInlineReferenceOptions(params: {
     userName: params.userName,
   })
 
-  if (mentionCandidates.length === 0 && !defaultUser) {
+  if (mentionCandidates.length === 0 && !defaultUser && !params.workspaceId) {
     return undefined
   }
 
   return {
+    workspaceId: params.workspaceId,
     mentionCandidates,
     defaultUser,
   }
@@ -766,6 +768,7 @@ export async function actorThink(
   })
   const getInlineReferenceOptions = () =>
     buildInlineReferenceOptions({
+      workspaceId,
       conversationParticipants: currentToolConversationParticipants,
       workspaceMemberId: options?.workspaceMemberId,
     })
@@ -968,6 +971,7 @@ export async function actorThink(
 
           const requestBody = buildRequestLog(round, candidate, attempt)
           const attemptStart = Date.now()
+          let abortedByTurnInterrupt = false
 
           try {
             // Compile the provider-neutral canonical window once per candidate
@@ -1015,6 +1019,23 @@ export async function actorThink(
               () => abortController.abort(new Error("Model attempt timed out")),
               candidatePolicy.timeoutMsPerAttempt
             )
+            const abortPollHandle = options?.shouldAbortTurn
+              ? setInterval(() => {
+                  void options
+                    .shouldAbortTurn?.()
+                    .then((shouldAbort) => {
+                      if (shouldAbort && !abortController.signal.aborted) {
+                        abortedByTurnInterrupt = true
+                        abortController.abort(
+                          new TurnInterruptedError(
+                            "Current turn was interrupted because the user terminated remote desktop control."
+                          )
+                        )
+                      }
+                    })
+                    .catch(() => {})
+                }, 500)
+              : null
             let result
             try {
               result = await generateText({
@@ -1036,6 +1057,7 @@ export async function actorThink(
               })
             } finally {
               clearTimeout(timeoutHandle)
+              if (abortPollHandle) clearInterval(abortPollHandle)
             }
 
             const response = fromGenerateText(result)
@@ -1109,6 +1131,14 @@ export async function actorThink(
               outputTokens: 0,
               errorMessage: error.message,
             }).catch(() => {})
+
+            if (abortedByTurnInterrupt || err instanceof TurnInterruptedError) {
+              throw err instanceof TurnInterruptedError
+                ? err
+                : new TurnInterruptedError(
+                    "Current turn was interrupted because the user terminated remote desktop control."
+                  )
+            }
 
             if (routePolicy.stopOn.includes(errorType)) {
               throw error

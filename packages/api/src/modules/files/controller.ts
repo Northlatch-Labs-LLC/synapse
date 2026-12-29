@@ -32,6 +32,38 @@ import {
 } from "./parse-service.js"
 import { parseFileUploadOriginField } from "./upload-origin-codec.js"
 
+const INLINE_SAFE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+  "application/pdf",
+  "text/plain",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/wav",
+  "audio/webm",
+  "audio/aac",
+  "audio/flac",
+  "audio/opus",
+  "video/mp4",
+  "video/webm",
+  "video/ogg",
+  "video/quicktime",
+])
+
+function isInlineSafeMimeType(mimeType: string | null | undefined): boolean {
+  if (!mimeType) return false
+  const normalized = mimeType.split(";")[0]?.trim().toLowerCase() || ""
+  return INLINE_SAFE_MIME_TYPES.has(normalized)
+}
+
 async function sendStoredFile(
   reply: FastifyReply,
   info: {
@@ -45,10 +77,15 @@ async function sendStoredFile(
     if (!buffer) {
       return reply.status(404).send({ error: "File not found" })
     }
-    reply.type(info.mimeType || "application/octet-stream")
+    const resolvedMime = info.mimeType || "application/octet-stream"
+    const disposition = isInlineSafeMimeType(resolvedMime)
+      ? "inline"
+      : "attachment"
+    reply.type(resolvedMime)
+    reply.header("X-Content-Type-Options", "nosniff")
     reply.header(
       "Content-Disposition",
-      `inline; filename*=UTF-8''${encodeURIComponent(info.originalName || "file")}`
+      `${disposition}; filename*=UTF-8''${encodeURIComponent(info.originalName || "file")}`
     )
     return reply.send(buffer)
   } catch (error: any) {
@@ -312,7 +349,15 @@ export async function filesReadController(app: FastifyInstance) {
       return reply.status(404).send({ error: "Content not found" })
     }
     const mimeType = await getContentMimeBySha(sha256)
-    reply.type(mimeType || "application/octet-stream")
+    const resolvedMime = mimeType || "application/octet-stream"
+    reply.type(resolvedMime)
+    reply.header("X-Content-Type-Options", "nosniff")
+    if (!isInlineSafeMimeType(resolvedMime)) {
+      reply.header(
+        "Content-Disposition",
+        `attachment; filename*=UTF-8''${encodeURIComponent(sha256)}`
+      )
+    }
     // Content is immutable (addressed by hash) → cache aggressively.
     reply.header("Cache-Control", "public, max-age=31536000, immutable")
     return reply.send(buffer)

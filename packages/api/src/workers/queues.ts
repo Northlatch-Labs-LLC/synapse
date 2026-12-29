@@ -83,12 +83,23 @@ export const MEMORY_INDEXING_JOB_DEFAULTS = {
   removeOnFail: { age: 86_400, count: 1_000 },
 } as const
 
+export const AUTOMATION_AND_RETRY_RETENTION_DEFAULTS = {
+  removeOnComplete: { count: 100 },
+  removeOnFail: { count: 200 },
+} as const
+
 const sessionThinkingLazy = lazyQueue(
   QUEUE_NAMES.SESSION_THINKING,
   SESSION_THINKING_JOB_DEFAULTS
 )
-const automationSchedulerLazy = lazyQueue(QUEUE_NAMES.AUTOMATION_SCHEDULER)
-const automationExecutionLazy = lazyQueue(QUEUE_NAMES.AUTOMATION_EXECUTION)
+const automationSchedulerLazy = lazyQueue(
+  QUEUE_NAMES.AUTOMATION_SCHEDULER,
+  AUTOMATION_AND_RETRY_RETENTION_DEFAULTS
+)
+const automationExecutionLazy = lazyQueue(
+  QUEUE_NAMES.AUTOMATION_EXECUTION,
+  AUTOMATION_AND_RETRY_RETENTION_DEFAULTS
+)
 const imTransportDeliveryLazy = lazyQueue(QUEUE_NAMES.IM_TRANSPORT_DELIVERY)
 const memoryIndexingLazy = lazyQueue(
   QUEUE_NAMES.MEMORY_INDEXING,
@@ -99,7 +110,8 @@ const fileParsingLazy = lazyQueue(
   FILE_PARSING_JOB_DEFAULTS
 )
 const remoteAgentDeliveryRetryLazy = lazyQueue(
-  QUEUE_NAMES.REMOTE_AGENT_DELIVERY_RETRY
+  QUEUE_NAMES.REMOTE_AGENT_DELIVERY_RETRY,
+  AUTOMATION_AND_RETRY_RETENTION_DEFAULTS
 )
 
 /**
@@ -167,7 +179,10 @@ export async function enqueueAutomationExecutionJobs(executionIds: string[]) {
       automationExecutionQueue.add(
         "execute",
         { executionId },
-        { jobId: `automation-execution-${executionId}` }
+        {
+          jobId: `automation-execution-${executionId}`,
+          ...AUTOMATION_AND_RETRY_RETENTION_DEFAULTS,
+        }
       )
     )
   )

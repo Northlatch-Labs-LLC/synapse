@@ -1,9 +1,9 @@
 "use client"
 
-import { useEffect } from "react"
+import { Suspense, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 
-export default function AuthorizationsRedirectPage() {
+function AuthorizationsRedirectContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
 
@@ -21,5 +21,19 @@ export default function AuthorizationsRedirectPage() {
     <div className="py-16 text-center text-sm text-muted-foreground">
       Redirecting...
     </div>
+  )
+}
+
+export default function AuthorizationsRedirectPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-16 text-center text-sm text-muted-foreground">
+          Redirecting...
+        </div>
+      }
+    >
+      <AuthorizationsRedirectContent />
+    </Suspense>
   )
 }

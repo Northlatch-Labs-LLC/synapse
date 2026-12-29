@@ -10,6 +10,7 @@ import { appRoute } from "../../infrastructure/http/route.js"
 import { authMiddleware } from "../../infrastructure/middleware/auth.js"
 import { PLATFORM_RESOURCE_ID } from "../access/evaluator.js"
 import { requireRequestAction } from "../access/guards.js"
+import { isPlatformSuperAdmin } from "../platform/admin-service.js"
 import {
   listPlatformUsersPage,
   signOutPlatformUserEverywhere,
@@ -37,6 +38,19 @@ async function requirePlatformManagePermission(
     PLATFORM_RESOURCE_ID,
     errorMessage
   )
+}
+
+async function requirePlatformSuperAdmin(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  errorMessage: string
+) {
+  const userId = (request as any).user?.userId as string | undefined
+  if (!userId || !(await isPlatformSuperAdmin(userId))) {
+    reply.status(403).send({ error: errorMessage })
+    return false
+  }
+  return true
 }
 
 export function registerPlatformUserRoutes(app: FastifyInstance) {
@@ -86,7 +100,7 @@ export function registerPlatformUserRoutes(app: FastifyInstance) {
       options: authHook,
     },
     async (request, reply) => {
-      const allowed = await requirePlatformManagePermission(
+      const allowed = await requirePlatformSuperAdmin(
         request,
         reply,
         "Not allowed to manage platform users"
@@ -112,7 +126,7 @@ export function registerPlatformUserRoutes(app: FastifyInstance) {
       options: authHook,
     },
     async (request, reply) => {
-      const allowed = await requirePlatformManagePermission(
+      const allowed = await requirePlatformSuperAdmin(
         request,
         reply,
         "Not allowed to manage platform users"
@@ -138,7 +152,7 @@ export function registerPlatformUserRoutes(app: FastifyInstance) {
       options: authHook,
     },
     async (request, reply) => {
-      const allowed = await requirePlatformManagePermission(
+      const allowed = await requirePlatformSuperAdmin(
         request,
         reply,
         "Not allowed to manage platform users"

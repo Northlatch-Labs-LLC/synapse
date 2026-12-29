@@ -342,6 +342,9 @@ export function browserPolicyCoversUrl(
   } catch {
     return false
   }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false
+  }
   switch (policy.scope_type) {
     case "origin":
       return !!policy.origin && parsed.origin === policy.origin
@@ -370,7 +373,10 @@ export async function listCdpTargets(
   fetchImpl: typeof fetch = fetch
 ): Promise<CdpTarget[]> {
   const url = `${cdpEndpoint.replace(/\/$/, "")}/json`
-  const res = await fetchImpl(url, { method: "GET" })
+  const res = await fetchImpl(url, {
+    method: "GET",
+    signal: AbortSignal.timeout(5_000),
+  })
   if (!res.ok) throw new Error(`CDP /json HTTP ${res.status}`)
   const data = parseCdpTargetList(await res.text())
   return data.filter((t) => t.type === "page")

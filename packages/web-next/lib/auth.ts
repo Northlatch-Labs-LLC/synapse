@@ -17,8 +17,5 @@ export function buildLoginRedirect(target?: string | null) {
 }
 
 export function buildMobileLoginRedirect(target?: string | null) {
-  const normalized = normalizeRedirectTarget(target)
-  return normalized
-    ? `/m/login?redirect=${encodeURIComponent(normalized)}`
-    : "/m/login"
+  return buildLoginRedirect(target)
 }

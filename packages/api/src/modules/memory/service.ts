@@ -1107,6 +1107,7 @@ export async function updateMemory(
 
   await updateMemoryItemTx({
     workspaceId,
+    memorySpaceId: existingRow.memorySpaceId,
     memoryId,
     category: input.category || existing.category,
     state: input.state || input.status || existing.state,

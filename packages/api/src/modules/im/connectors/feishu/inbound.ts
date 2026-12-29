@@ -119,7 +119,7 @@ export async function handleFeishuWebhook(
   input: WebhookHandlerInput
 ): Promise<WebhookHandlerResult> {
   const account = input.account
-  const { encryptKey } = getFeishuCredentialsOrThrow(account)
+  const { encryptKey, verificationToken } = getFeishuCredentialsOrThrow(account)
   if (
     !input.body ||
     typeof input.body !== "object" ||
@@ -159,7 +159,9 @@ export async function handleFeishuWebhook(
     !verifyFeishuWebhookSignature({
       headers: input.headers,
       payload,
+      rawBody: input.rawBody,
       encryptKey,
+      verificationToken,
     })
   ) {
     return { statusCode: 401, body: { error: "invalid signature" } }
