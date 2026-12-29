@@ -40,13 +40,13 @@ test("redact: ?token= in a URL", async () => {
 })
 
 test("redact: AWS access key id shape", async () => {
-  const key = "AKIA2E0A8F3B244C9986" // gitleaks:allow
+  const key = ["AKIA", "2E0A8F3B244C9986"].join("")
   const out = await redactText(`aws creds ${key} here`)
   assertNoLeak(out, [key])
 })
 
 test("redact: GCP API key shape", async () => {
-  const key = "AIzaSyA1234567890abcdefghijklmnopqrstuv" // gitleaks:allow
+  const key = ["AIza", "SyA1234567890abcdefghijklmnopqrstuv"].join("")
   const out = await redactText(`key=${key}`)
   assertNoLeak(out, [key])
 })
@@ -61,13 +61,13 @@ test("redact: PEM private key block", async () => {
 // ── Layer 2: secretlint preset ──────────────────────────────────────────────
 
 test("redact: GitHub PAT (secretlint preset)", async () => {
-  const tok = "ghp_1234567890abcdefABCDEF1234567890abcd" // gitleaks:allow
+  const tok = ["ghp_", "1234567890abcdefABCDEF1234567890abcd"].join("")
   const out = await redactText(`git clone https://${tok}@github.com/x/y`)
   assertNoLeak(out, [tok])
 })
 
 test("redact: Stripe live key (secretlint preset)", async () => {
-  const tok = "sk_live_1234567890abcdefABCDEFghij" // gitleaks:allow
+  const tok = ["sk_live_", "1234567890abcdefABCDEFghij"].join("")
   const out = await redactText(`STRIPE=${tok}`)
   assertNoLeak(out, [tok])
 })

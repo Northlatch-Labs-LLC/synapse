@@ -17,7 +17,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io
 anyhow = "1"
 thiserror = "2"
 sha2 = "0.10"
-rusqlite = { version = "0.34", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
