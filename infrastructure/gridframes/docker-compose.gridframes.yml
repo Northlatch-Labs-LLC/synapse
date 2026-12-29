@@ -241,3 +241,29 @@ services:
         limits:
           cpus: "0.5"
           memory: 128m
+
+  # Optional SSRF-hardened reverse proxy & webhook gateway (Go).
+  # Opt-in via `--profile edge`.
+  synapse-edge:
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.synapse-edge
+    container_name: synapse-edge
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      SYNAPSE_EDGE_ADDR: ${SYNAPSE_EDGE_ADDR:-:8080}
+      SYNAPSE_EDGE_UPSTREAM: ${SYNAPSE_EDGE_UPSTREAM:-http://api:3001}
+      SYNAPSE_EDGE_TOKEN: ${SYNAPSE_EDGE_TOKEN:-}
+      SYNAPSE_SIDECAR_TOKEN: ${SYNAPSE_SIDECAR_TOKEN:-${SYNAPSE_EDGE_TOKEN:-}}
+      SYNAPSE_RATE_LIMIT_RPS: ${SYNAPSE_RATE_LIMIT_RPS:-20}
+      SYNAPSE_RATE_LIMIT_BURST: ${SYNAPSE_RATE_LIMIT_BURST:-40}
+      SYNAPSE_TRUST_PROXY_HEADERS: ${SYNAPSE_TRUST_PROXY_HEADERS:-1}
+      SYNAPSE_FEISHU_SECRET: ${SYNAPSE_FEISHU_SECRET:-}
+    networks:
+      - default
+    depends_on:
+      - api
+    profiles:
+      - edge
+    <<: *limit-small

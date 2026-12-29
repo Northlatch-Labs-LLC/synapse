@@ -429,8 +429,33 @@ upsert_env_var "$MOBILE_ENV_FILE" EXPO_PUBLIC_AUTH_ORIGIN "$EXPO_PUBLIC_AUTH_ORI
 upsert_env_var "$MOBILE_ENV_FILE" EXPO_BASE_URL "/mobile"
 upsert_env_var "$MOBILE_ENV_FILE" EXPO_PUBLIC_SENTRY_DSN "$EXPO_PUBLIC_SENTRY_DSN_VALUE"
 
+print_polyglot_targets() {
+  local has_cargo=false
+  local has_go=false
+  if command -v cargo >/dev/null 2>&1; then
+    has_cargo=true
+  fi
+  if command -v go >/dev/null 2>&1; then
+    has_go=true
+  fi
+
+  if [ "$has_cargo" = true ] || [ "$has_go" = true ]; then
+    echo ""
+    echo "Optional native/edge build targets detected:"
+    if [ "$has_cargo" = true ]; then
+      echo "  - synapse-node (Rust): cargo build --release --manifest-path packages/synapse-node/Cargo.toml"
+      echo "                         docker build -f infrastructure/Dockerfile.synapse-node -t synapse-node:latest ."
+    fi
+    if [ "$has_go" = true ]; then
+      echo "  - synapse-edge (Go):   go build -C packages/synapse-edge ./cmd/synapse-edge"
+      echo "                         docker compose --profile edge build synapse-edge"
+    fi
+  fi
+}
+
 if [ "$ROOT_ENV_CREATED" = false ] && [ "$WEB_ENV_CREATED" = false ] && [ "$MOBILE_ENV_CREATED" = false ] && [ "$ENV_FILES_UPDATED" = false ]; then
   echo "No env files were created."
+  print_polyglot_targets
   exit 0
 fi
 
@@ -457,3 +482,4 @@ else
   echo "  5. Run: ./infrastructure/scripts/issue-cert.sh"
   echo "  6. Run: docker compose --profile production --profile tls up -d api web mobile-web nginx"
 fi
+print_polyglot_targets
